@@ -259,3 +259,41 @@ test('pitch targets stay under the comfortable p90 and inside the range', () => 
   assert.deepEqual(t, [55, 55.5, 55.5, 50]);
   assert.ok(t.every((x) => x <= 55.5));
 });
+
+// D26: a missed target always comes back with a finding and a concrete tip.
+test('missed targets say what was heard and what to try', () => {
+  const heavy = evaluateWeightLighter({ kind: 'weight-lighter', sd: 0.5, sessions: 3 }, { weightIndexes: [0.9, 1.1, 1.0], aboveComfortable: false });
+  assert.match(heavy.why, /^You have high vocal weight/);
+  assert.match(heavy.tip!, /“aww”/);
+  const same = evaluateWeightLighter({ kind: 'weight-lighter', sd: 0.5, sessions: 3 }, { weightIndexes: [0.1, -0.1], aboveComfortable: false });
+  assert.match(same.why, /still on the heavy side/);
+  assert.match(same.tip!, /Slide up on “ee”/);
+
+  const notes = evaluatePitchMatch({ kind: 'pitch-match', toleranceCents: 50, holdMs: 600, required: 3 }, [
+    { targetSt: 55, holdMs: 700, offsetCents: 5 },
+    { targetSt: 56, holdMs: 0, offsetCents: -120 },
+    { targetSt: 57, holdMs: 0, offsetCents: -90 },
+  ]);
+  assert.equal(notes.passed, false);
+  assert.match(notes.why, /under the note/);
+  assert.match(notes.tip!, /slide up/);
+
+  const zone = { lo: 55, hi: 59, centre: 57, comfortableP90St: 62 };
+  const low = Array.from({ length: 200 }, (_, i) => ({ st: i < 150 ? 52 : 57, f2Hz: null, formantConfidence: 0 }));
+  const shares = zoneShares(low, 0.01, zone, null);
+  const out = evaluateInZone({ kind: 'in-zone', share: 0.7, zones: ['pitch'], minVoicedS: 1 }, shares);
+  assert.equal(out.passed, false);
+  assert.match(out.why, /under your target zone/);
+  assert.match(out.tip!, /mm-hm\?/);
+
+  const flat = evaluateStRange({ kind: 'st-range', overReferenceSt: 3 }, [{ rangeSt: 6, terminalSlopeStPerS: null, question: false }], 5);
+  assert.match(flat.why, /fairly flat/);
+  assert.ok(flat.tip);
+
+  const dark = evaluateResonanceVowels({ kind: 'resonance-vowels', score: 0.5, vowels: 2 }, { iy: 0.6, uw: 0.2 }, 0.5);
+  assert.match(dark.why, /“who'd” came out darker/);
+  assert.match(dark.tip!, /“oo”/);
+
+  for (const o of [heavy, same, notes, out, flat, dark]) assert.doesNotMatch(`${o.why} ${o.tip}`, /not quite|too heavy|wrong|fail/i);
+});
+

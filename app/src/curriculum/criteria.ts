@@ -9,6 +9,20 @@
 // Safety coupling everywhere (§2.4, §3.9): nothing above the comfortable
 // p90 counts as success.
 
+import {
+  brightnessCoaching,
+  matchSetCoaching,
+  melodyCoaching,
+  NOT_ENOUGH_VOICE,
+  pitchCoaching,
+  staircaseCoaching,
+  TIPS,
+  vowelCoaching,
+  weightCoaching,
+  whisperCoaching,
+  type EarDimension,
+} from '../feedback/coaching.ts';
+import { REFERENCE_NORMS } from '../feedback/referenceNorms.ts';
 import { classifyPitch, classifyRange, type PitchZone, type Range } from '../feedback/zones.ts';
 import type { Criterion } from './types.ts';
 
@@ -19,8 +33,10 @@ export type Outcome = {
   value: number | null;
   /** 0–1: how close to passing, for the scheduler's performance measure (Stage 6). */
   performance: number;
-  /** Knowledge of performance: why, in one neutral line (§2.5). */
+  /** Knowledge of performance: what we heard, in one neutral line (§2.5). */
   why: string;
+  /** One concrete thing to try next (feedback/coaching.ts, D26); absent when nothing needs changing. */
+  tip?: string | null;
 };
 
 const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
@@ -105,18 +121,28 @@ function lowerBound(sorted: number[], x: number): number {
   return lo;
 }
 
-export type PitchMatchItem = { targetSt: number; holdMs: number };
+/**
+ * One matched note. `offsetCents` is the attempt's median pitch minus the
+ * target (null with no voice), so the coaching can say which way it leaned.
+ */
+export type PitchMatchItem = { targetSt: number; holdMs: number; offsetCents?: number | null };
 
 export function evaluatePitchMatch(
   c: Extract<Criterion, { kind: 'pitch-match' }>,
   items: PitchMatchItem[],
 ): Outcome {
   const hits = items.filter((i) => i.holdMs >= c.holdMs).length;
+  const passed = hits >= c.required;
+  const misses = items.filter((i) => i.holdMs < c.holdMs);
+  const under = misses.filter((i) => i.offsetCents != null && i.offsetCents < -c.toleranceCents).length;
+  const over = misses.filter((i) => i.offsetCents != null && i.offsetCents > c.toleranceCents).length;
+  const lean = under > over ? ' Most of the others were under the note.' : over > under ? ' Most of the others were over the note.' : '';
   return {
-    passed: hits >= c.required,
+    passed,
     value: hits,
     performance: clamp01(hits / c.required),
-    why: `${hits} of ${items.length} notes held for ${(c.holdMs / 1000).toFixed(1)} s within ${c.toleranceCents} cents.`,
+    why: `You held ${hits} of ${items.length} notes for ${(c.holdMs / 1000).toFixed(1)} s within ${c.toleranceCents} cents.${passed ? '' : lean}`,
+    tip: passed ? null : matchSetCoaching(misses.map((i) => i.offsetCents ?? null), c.toleranceCents),
   };
 }
 
@@ -127,7 +153,17 @@ export type ZoneFrame = { st: number | null; f2Hz: number | null; formantConfide
 /** Formant frames below this confidence don't count either way (readout.ts hides them). */
 export const ZONE_MIN_FORMANT_CONFIDENCE = 0.5;
 
-export type ZoneShares = { pitch: number | null; f2: number | null; voicedS: number; aboveComfortable: number };
+export type ZoneShares = {
+  pitch: number | null;
+  f2: number | null;
+  voicedS: number;
+  aboveComfortable: number;
+  /** Shares of the same frames under and over each zone, for the coaching. */
+  pitchBelow?: number;
+  pitchAbove?: number;
+  f2Below?: number;
+  f2Above?: number;
+};
 
 /** Shares of voiced frames in each zone; frames above the comfortable p90 count as out. */
 export function zoneShares(frames: ZoneFrame[], hopS: number, pitch: PitchZone | null, f2: Range | null): ZoneShares {
@@ -141,17 +177,34 @@ export function zoneShares(frames: ZoneFrame[], hopS: number, pitch: PitchZone |
       ? formant.filter((f) => classifyRange(f.f2Hz!, f2) === 'in' && !(pitch && f.st! > pitch.comfortableP90St))
           .length / formant.length
       : null;
+  const share = <T,>(xs: T[], test: (x: T) => boolean) => (xs.length ? xs.filter(test).length / xs.length : 0);
   return {
     pitch: pitchShare,
     f2: f2Share,
     voicedS: voiced.length * hopS,
     aboveComfortable: voiced.length ? above / voiced.length : 0,
+    pitchBelow: pitch ? share(voiced, (f) => classifyPitch(f.st!, pitch) === 'below') : 0,
+    pitchAbove: pitch ? share(voiced, (f) => classifyPitch(f.st!, pitch) === 'above') : 0,
+    f2Below: f2 ? share(formant, (f) => classifyRange(f.f2Hz!, f2) === 'below') : 0,
+    f2Above: f2 ? share(formant, (f) => classifyRange(f.f2Hz!, f2) === 'above') : 0,
   };
+}
+
+/** Which way a zone was missed most, from a ZoneShares. */
+function zoneMiss(s: ZoneShares, zone: 'pitch' | 'f2'): 'below' | 'above' | 'above-comfortable' {
+  if (zone === 'pitch') {
+    const below = s.pitchBelow ?? 0;
+    const above = s.pitchAbove ?? 0;
+    const ceiling = s.aboveComfortable;
+    if (ceiling >= below && ceiling >= above && ceiling > 0) return 'above-comfortable';
+    return below >= above ? 'below' : 'above';
+  }
+  return (s.f2Below ?? 0) >= (s.f2Above ?? 0) ? 'below' : 'above';
 }
 
 export function evaluateInZone(c: Extract<Criterion, { kind: 'in-zone' }>, s: ZoneShares): Outcome {
   if (s.voicedS < c.minVoicedS) {
-    return { passed: false, value: null, performance: 0, why: 'Not enough voice to score yet. Keep going.' };
+    return { passed: false, value: null, performance: 0, why: NOT_ENOUGH_VOICE.finding, tip: NOT_ENOUGH_VOICE.tip };
   }
   const shares = c.zones.map((z) => s[z]);
   // A zone that can't be measured (no baseline F2, or formants unreliable at
@@ -164,11 +217,24 @@ export function evaluateInZone(c: Extract<Criterion, { kind: 'in-zone' }>, s: Zo
   const parts = c.zones.map((z, i) =>
     shares[i] == null ? `${z === 'f2' ? 'brightness' : 'pitch'} not measurable` : `${Math.round(shares[i]! * 100)}% ${z === 'f2' ? 'brightness' : 'pitch'}`,
   );
+  const passed = known.length > 0 && worst >= c.share;
+  let tip: string | null = null;
+  let lean = '';
+  if (!passed) {
+    // Coach the zone that was missed most, in the direction it was missed.
+    const i = shares.findIndex((v) => v != null && v === worst);
+    const zone = c.zones[i] ?? 'pitch';
+    const miss = zoneMiss(s, zone);
+    const coaching = zone === 'pitch' ? pitchCoaching(miss) : brightnessCoaching(miss === 'above' ? 'above' : 'below');
+    tip = coaching.tip;
+    lean = ` ${coaching.finding.replace(/^Your /, 'Most of the time, your ')}`;
+  }
   return {
-    passed: known.length > 0 && worst >= c.share,
+    passed,
     value: worst,
     performance: clamp01(worst / c.share),
-    why: `In your zones: ${parts.join(', ')} (aim: ${Math.round(c.share * 100)}%).`,
+    why: `In your zones: ${parts.join(', ')} (aim: ${Math.round(c.share * 100)}%).${lean}`,
+    tip,
   };
 }
 
@@ -176,7 +242,11 @@ export function evaluateInZone(c: Extract<Criterion, { kind: 'in-zone' }>, s: Zo
 
 export type Trial = { level: number; correct: boolean };
 
-export function evaluateStaircase(c: Extract<Criterion, { kind: 'staircase' }>, trials: Trial[]): Outcome {
+export function evaluateStaircase(
+  c: Extract<Criterion, { kind: 'staircase' }>,
+  trials: Trial[],
+  dimension: EarDimension | null = null,
+): Outcome {
   const at = trials.filter((t) => t.level >= c.level).slice(-c.trials);
   const acc = at.length ? at.filter((t) => t.correct).length / at.length : 0;
   const enough = at.length >= c.trials;
@@ -185,8 +255,9 @@ export function evaluateStaircase(c: Extract<Criterion, { kind: 'staircase' }>, 
     value: at.length ? acc : null,
     performance: clamp01((acc / c.accuracy) * (at.length / c.trials)),
     why: enough
-      ? `${Math.round(acc * 100)}% right on the finer differences.`
-      : `${at.length} of ${c.trials} answers so far at the finer differences.`,
+      ? `You got ${Math.round(acc * 100)}% right on the finer differences (aim: ${Math.round(c.accuracy * 100)}%).`
+      : `You reached the finer differences on ${at.length} of the ${c.trials} answers this needs.`,
+    tip: enough && acc >= c.accuracy ? null : staircaseCoaching(dimension, enough ? acc : 0, c.accuracy),
   };
 }
 
@@ -196,17 +267,17 @@ export type WeightEvidence = { weightIndexes: number[]; aboveComfortable: boolea
 
 export function evaluateWeightLighter(c: Extract<Criterion, { kind: 'weight-lighter' }>, e: WeightEvidence): Outcome {
   const m = median(e.weightIndexes);
-  if (m == null) return { passed: false, value: null, performance: 0, why: 'No weight reading yet: speak a little longer.' };
+  if (m == null) return { passed: false, value: null, performance: 0, why: 'We didn’t get a weight reading yet.', tip: TIPS.moreVoice };
   const passed = m <= -c.sd && !e.aboveComfortable;
+  const coaching = e.aboveComfortable
+    ? { finding: 'Your voice got lighter, but your pitch went above your comfortable range.', tip: TIPS.pitchCeiling }
+    : weightCoaching(m, { aimSd: c.sd });
   return {
     passed,
     value: m,
     performance: clamp01(-m / c.sd),
-    why: e.aboveComfortable
-      ? 'Lighter, but above your comfortable range. Bring it down a little.'
-      : m < 0
-        ? `Lighter than your starting point by ${(-m).toFixed(1)} SD.`
-        : 'About as heavy as your starting point.',
+    why: coaching.finding,
+    tip: coaching.tip,
   };
 }
 
@@ -218,15 +289,23 @@ export function evaluateWhisperRise(
   targetF2Hz: number | null,
 ): Outcome {
   if (referenceF2Hz == null || targetF2Hz == null) {
-    return { passed: false, value: null, performance: 0, why: 'The whisper was too quiet to measure. Try a little closer to the phone.' };
+    return {
+      passed: false,
+      value: null,
+      performance: 0,
+      why: 'The whisper was too quiet to measure.',
+      tip: 'Whisper a little more firmly, still without voice, with the phone a little closer.',
+    };
   }
   const ratio = targetF2Hz / referenceF2Hz;
   const pct = Math.round((ratio - 1) * 100);
+  const coaching = whisperCoaching(pct, Math.round((c.ratio - 1) * 100));
   return {
     passed: ratio >= c.ratio,
     value: ratio,
     performance: clamp01((ratio - 1) / (c.ratio - 1)),
-    why: `${pct >= 0 ? pct + '% brighter' : -pct + '% darker'} than your ordinary whisper (aim: ${Math.round((c.ratio - 1) * 100)}%).`,
+    why: coaching.finding,
+    tip: ratio >= c.ratio ? null : coaching.tip,
   };
 }
 
@@ -251,11 +330,19 @@ export function evaluateResonanceVowels(
 ): Outcome {
   const measured = Object.values(scores).filter((v): v is number => v != null);
   const hits = measured.filter((v) => v >= target).length;
+  const passed = hits >= c.vowels;
+  const unmeasured = Object.keys(scores).length - measured.length;
+  const darker = Object.entries(scores)
+    .filter(([, v]) => v != null && v < target)
+    .map(([code]) => ({ code, word: REFERENCE_NORMS.vowels[code]?.word ?? code }));
+  const coaching = vowelCoaching(darker, unmeasured);
+  const note = unmeasured ? ' Some vowels couldn’t be measured at this pitch.' : '';
   return {
-    passed: hits >= c.vowels,
+    passed,
     value: hits,
     performance: clamp01(hits / c.vowels),
-    why: `${hits} of ${c.vowels} vowels bright enough${measured.length < Object.keys(scores).length ? '; some could not be measured at this pitch' : ''}.`,
+    why: `${hits} of ${c.vowels} vowels were bright enough. ${darker.length ? coaching.finding : ''}${note}`.trim().replace(/\s+/g, ' '),
+    tip: passed ? null : (coaching.tip ?? (unmeasured ? 'Hold each vowel a little lower in your range, where its brightness can be measured.' : null)),
   };
 }
 
@@ -281,13 +368,14 @@ export function evaluateStRange(
     ? questions.filter((u) => u.terminalSlopeStPerS! > RISING_SLOPE_ST_PER_S).length / questions.length
     : null;
   const risingOk = c.risingShare == null || (rising != null && rising >= c.risingShare);
+  const passed = gain >= c.overReferenceSt && risingOk;
+  const coaching = melodyCoaching(gain, c.overReferenceSt, c.risingShare != null ? { share: rising ?? 0, aim: c.risingShare } : null);
   return {
-    passed: gain >= c.overReferenceSt && risingOk,
+    passed,
     value: gain,
     performance: clamp01(gain / c.overReferenceSt),
-    why:
-      `Melody range ${gain >= 0 ? '+' : ''}${gain.toFixed(1)} semitones over your everyday reading` +
-      (rising != null ? `; ${Math.round(rising * 100)}% of questions rose at the end.` : '.'),
+    why: coaching.finding,
+    tip: passed ? null : coaching.tip,
   };
 }
 
@@ -301,22 +389,17 @@ export function evaluateFreeSpeech(
   zone: PitchZone | null,
 ): Outcome {
   if (e.voicedS < c.minVoicedS || e.medianSt == null) {
-    return { passed: false, value: null, performance: clamp01(e.voicedS / c.minVoicedS) * 0.5, why: 'Talk a little longer so there is enough to measure.' };
+    return { passed: false, value: null, performance: clamp01(e.voicedS / c.minVoicedS) * 0.5, why: NOT_ENOUGH_VOICE.finding, tip: NOT_ENOUGH_VOICE.tip };
   }
   if (!zone) return { passed: false, value: e.medianSt, performance: 0, why: 'No pitch zone yet: record your starting point first.' };
   const cls = classifyPitch(e.medianSt, zone);
+  const coaching = pitchCoaching(cls);
   return {
     passed: cls === 'in',
     value: e.medianSt,
     performance: cls === 'in' ? 1 : 0.5,
-    why:
-      cls === 'in'
-        ? 'Your talking pitch stayed in your zone.'
-        : cls === 'above-comfortable'
-          ? 'Above your comfortable range. Ease down.'
-          : cls === 'above'
-            ? 'A little above your zone.'
-            : 'A little below your zone.',
+    why: cls === 'in' ? 'Your talking pitch stayed in your zone.' : coaching.finding.replace('Your pitch', 'Your talking pitch'),
+    tip: coaching.tip,
   };
 }
 
@@ -325,11 +408,15 @@ export function evaluateFreeSpeech(
 export function evaluateSelfRated(c: Extract<Criterion, { kind: 'self-rated' }>, rating: number | null, share: number | null): Outcome {
   const r = rating ?? 0;
   const s = share ?? 0;
+  const passed = rating != null && r >= c.minRating && s >= c.share;
+  // Coach the part that held it back: the pitch zone first (measured), then the rating.
+  const tip = passed ? null : s < c.share ? TIPS.lockIn : TIPS.selfRate;
   return {
-    passed: rating != null && r >= c.minRating && s >= c.share,
+    passed,
     value: s,
     performance: clamp01(Math.min(r / c.minRating, share == null ? 0 : s / c.share)),
-    why: `You rated it ${r}/10; ${Math.round(s * 100)}% of it was in your pitch zone.`,
+    why: `You rated it ${r}/10, and ${Math.round(s * 100)}% of it was in your pitch zone (aim: ${Math.round(c.share * 100)}%).`,
+    tip,
   };
 }
 
