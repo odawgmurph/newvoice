@@ -1,0 +1,66 @@
+{
+  "expo": {
+    "name": "NewVoice",
+    "slug": "newvoice",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "app.newvoice.spike",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "NewVoice listens to your voice to show pitch and resonance. Audio is analysed on this phone and never leaves it."
+      }
+    },
+    "android": {
+      "package": "app.newvoice.spike",
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "scheme": "newvoice",
+    "plugins": [
+      "expo-router",
+      [
+        "expo-sqlite",
+        {
+          "useSQLCipher": true
+        }
+      ],
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": "Unlock NewVoice with Face ID."
+        }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Unlock NewVoice with Face ID."
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "NewVoice listens to your voice to show pitch and resonance. Audio is analysed on this phone and never leaves it.",
+          "enableBackgroundPlayback": false,
+          "enableBackgroundRecording": false
+        }
+      ],
+      "./plugins/withAlternateIcons"
+    ]
+  }
+}

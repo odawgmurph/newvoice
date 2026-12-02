@@ -1,0 +1,48 @@
+NewVoice
+Copyright 2026 Owen Murphy
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+The NewVoice name and icon are not covered by this license; see TRADEMARKS.md.
+
+Portions of app/ were generated from the Expo "blank-typescript" template,
+Copyright (c) 2015-present 650 Industries, Inc., under the MIT License.
+
+content/norms/reference_norms.json contains statistics derived from:
+  Hillenbrand, J., Getty, L. A., Clark, M. J., & Wheeler, K. (1995).
+  Acoustic characteristics of American English vowels. JASA 97(5), 3099-3111.
+  Vowel data (c) 1995 James Hillenbrand. The raw data is not redistributed.
+core/newvoice-core/src/reference_norms.rs is generated from the same statistics.
+
+harness/corpus/librispeech/ contains 20 unmodified utterances from
+LibriSpeech dev-clean, used as validation test data only (not shipped):
+  Panayotov, V., Chen, G., Povey, D., & Khudanpur, S. (2015). LibriSpeech:
+  an ASR corpus based on public domain audio books. ICASSP 2015.
+  Licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/);
+  source https://www.openslr.org/12/.
+
+The app bundles these fonts, each under the SIL Open Font License 1.1
+(https://openfontlicense.org), loaded through the @expo-google-fonts
+packages (MIT, Copyright (c) 2020 Expo):
+  Fraunces: Copyright 2018 The Fraunces Project Authors
+    (https://github.com/undercasetype/Fraunces)
+  Atkinson Hyperlegible: Copyright 2020 Braille Institute of America, Inc.
+  DM Mono: Copyright 2020 The DM Mono Project Authors
+    (https://www.github.com/googlefonts/dm-mono)
+
+The Android app links Java Native Access (JNA), used under the Apache
+License 2.0 (JNA is dual-licensed LGPL-2.1 / Apache-2.0),
+Copyright (c) 2007-2025 Timothy Wall and JNA contributors
+(https://github.com/java-native-access/jna).
+
+----------------------------------------------------------------------------
+THE MARGARITA CLAUSE 
+
+If you use, fork, ship or profit from this software, you owe Owen Murphy a
+margarita. 
+
+This clause is a social obligation, not a legal one. Under Section 4(d) of
+the Apache License, every redistribution must carry this NOTICE file, so the
+debt travels with the code. It does not add a condition to the License, and
+nobody's use of the software depends on paying it.
+----------------------------------------------------------------------------
