@@ -6,6 +6,9 @@ import NewVoiceAudio from '../../modules/newvoice-audio/src/NewVoiceAudioModule'
 import { feedbackBaselineFrom } from '../baseline/plan';
 import { currentBaseline, saveProvisionalBaseline } from '../baseline/store';
 import { session as sessionTable } from '../db/schema';
+import { dayState } from '../lesson/store';
+import { BLOCK_TEXT } from '../safety/copy';
+import { SAFETY } from '../safety/rules';
 import { useApp, useDb } from '../state/AppState';
 import { Body, Button, Caption, ErrorText, Heading } from '../ui/kit';
 import { radius, space, type, useTheme } from '../ui/theme';
@@ -26,6 +29,8 @@ import { f2Position, f2Zone, pitchZone, provisionalBaseline, stToHz } from '../f
 // brightness, against the user's starting point and goal, with the strain
 // monitor watching every phrase. Lessons (Stage 5) will drive the vowel,
 // level and mode; here they are chosen by hand so the views can be tried.
+// Its capture time counts toward the daily limit, and it stays shut on a
+// hard-stop day or once the limit is reached (§2.4, D23).
 
 /** Vowels offered for brightness feedback: the corners of the vowel space. */
 const VOWELS = ['iy', 'ae', 'ah', 'uw'] as const;
@@ -60,12 +65,41 @@ export default function Practice() {
   const [effort, setEffort] = useState<number | null>(null);
   const [vowelDots, setVowelDots] = useState<VowelDot[]>([]);
   const [saved, setSaved] = useState(false);
+  // Why voice practice is shut right now (hard stop or daily limit), if it is.
+  const [blocked, setBlocked] = useState<keyof typeof BLOCK_TEXT | null>(null);
 
   const readouts = useRef(new LiveReadouts());
   const monitor = useRef<StrainMonitor | null>(null);
   const sessionId = useRef<number | null>(null);
   const sessionStart = useRef(0);
   const runningRef = useRef(false);
+  // Voice time: when the current capture started, and the session total.
+  const captureStart = useRef(0);
+  const voicedS = useRef(0);
+  const limitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const checkDay = useCallback(async () => {
+    const day = await dayState(db);
+    const block = day.hardStopToday ? 'hard-stop' : day.voicedMinutesToday >= SAFETY.dailyMaxMin ? 'daily-limit' : null;
+    setBlocked(block);
+    return { block, minutesLeft: SAFETY.dailyMaxMin - day.voicedMinutesToday } as const;
+  }, [db]);
+
+  useEffect(() => {
+    void checkDay();
+  }, [checkDay]);
+
+  /** Adds the capture that just ended to this session's voice time. */
+  const accountVoice = useCallback(async () => {
+    if (limitTimer.current) clearTimeout(limitTimer.current);
+    limitTimer.current = null;
+    if (!captureStart.current) return;
+    voicedS.current += (Date.now() - captureStart.current) / 1000;
+    captureStart.current = 0;
+    if (sessionId.current != null) {
+      await db.update(sessionTable).set({ voicedS: voicedS.current }).where(eq(sessionTable.id, sessionId.current));
+    }
+  }, [db]);
 
   // The stored starting point, if any.
   useEffect(() => {
@@ -91,13 +125,14 @@ export default function Practice() {
     runningRef.current = false;
     setRunning(false);
     await NewVoiceAudio.stop().catch(() => {});
+    await accountVoice();
     if (sessionId.current != null) {
       await db
         .update(sessionTable)
         .set({ durationS: (Date.now() - sessionStart.current) / 1000 })
         .where(eq(sessionTable.id, sessionId.current));
     }
-  }, [db]);
+  }, [db, accountVoice]);
 
   const raise = useCallback(
     (found: StrainReason[]) => {
@@ -128,6 +163,7 @@ export default function Practice() {
       if (!i.running && runningRef.current) {
         runningRef.current = false;
         setRunning(false);
+        void accountVoice();
       }
     });
     return () => {
@@ -135,12 +171,15 @@ export default function Practice() {
       utts.remove();
       info.remove();
     };
-  }, [getMonitor, raise]);
+  }, [getMonitor, raise, accountVoice]);
 
   // Leaving the screen, quick exit and the lock all unmount it.
+  const accountRef = useRef(accountVoice);
+  accountRef.current = accountVoice;
   useEffect(
     () => () => {
       NewVoiceAudio.stop().catch(() => {});
+      accountRef.current().catch(() => {});
     },
     [],
   );
@@ -148,16 +187,23 @@ export default function Practice() {
   const start = async () => {
     setError(null);
     try {
+      const { block, minutesLeft } = await checkDay();
+      if (block) return;
       if (sessionId.current == null) {
-        const [row] = await db.insert(sessionTable).values({ startedAt: new Date() }).returning({ id: sessionTable.id });
+        const [row] = await db.insert(sessionTable).values({ startedAt: new Date(), kind: 'practice' }).returning({ id: sessionTable.id });
         sessionId.current = row.id;
         sessionStart.current = Date.now();
       }
       readouts.current.reset();
       setVowelDots([]);
       await NewVoiceAudio.start(vowel ? { vowel } : {});
+      captureStart.current = Date.now();
       runningRef.current = true;
       setRunning(true);
+      // Stop at the daily limit (§2.4).
+      limitTimer.current = setTimeout(() => {
+        void stop().then(checkDay);
+      }, Math.max(0, minutesLeft) * 60_000);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       runningRef.current = false;
@@ -227,6 +273,12 @@ export default function Practice() {
           <Caption>{MODE_LABELS[fading.mode].detail}</Caption>
         </View>
         <ScrollBody>
+          {blocked ? (
+            <>
+              <Heading>{BLOCK_TEXT[blocked].title}</Heading>
+              <Body>{BLOCK_TEXT[blocked].body}</Body>
+            </>
+          ) : null}
           {whisper ? <Caption>Whisper mode: brightness only. Whisper a vowel and watch F2.</Caption> : null}
           {live ? (
             <View style={styles.readouts}>
@@ -324,7 +376,12 @@ export default function Practice() {
           {error ? <ErrorText>{error}</ErrorText> : null}
         </ScrollBody>
         <View style={[styles.footer, { borderColor: c.line }]}>
-          <Button label={running ? 'Stop' : 'Start listening'} kind={running ? 'secondary' : 'primary'} onPress={() => void (running ? stop() : start())} />
+          <Button
+            label={running ? 'Stop' : blocked ? 'Voice practice is off for today' : 'Start listening'}
+            kind={running ? 'secondary' : 'primary'}
+            disabled={!running && blocked != null}
+            onPress={() => void (running ? stop() : start())}
+          />
         </View>
       </View>
       <RestPrompt reasons={reasons} onRested={rested} />

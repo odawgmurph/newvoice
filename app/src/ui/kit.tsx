@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -251,9 +252,17 @@ export function Gap({ size = space[3] }: { size?: number }) {
   return <View style={{ height: size }} />;
 }
 
-/** nv-exit: the quick-exit pill, on every screen. */
+/**
+ * Whether the quick-exit pill is drawn. Not on iOS: an iOS app can't close
+ * itself and the owner doesn't want the pill there (D26); shake to exit, the
+ * PIN lock and the app-switcher shield stay. Android keeps it.
+ */
+export const SHOW_EXIT_BUTTON = Platform.OS !== 'ios';
+
+/** nv-exit: the quick-exit pill, on every screen (not on iOS, see SHOW_EXIT_BUTTON). */
 export function ExitButton({ onPress }: { onPress: () => void }) {
   const s = useStyles();
+  if (!SHOW_EXIT_BUTTON) return null;
   return (
     <Pressable
       onPress={onPress}
@@ -293,6 +302,23 @@ export function StepDots({ count, current }: { count: number; current: number })
       {Array.from({ length: count }, (_, i) => (
         <View key={i} style={[s.dot, i <= current && s.dotOn]} />
       ))}
+    </View>
+  );
+}
+
+/** A lesson's progress: a bar filled to `value` (0–1). */
+export function ProgressBar({ value, label = 'Lesson progress' }: { value: number; label?: string }) {
+  const s = useStyles();
+  const pct = Math.round(Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0)) * 100);
+  return (
+    <View
+      style={s.progressTrack}
+      accessible
+      accessibilityRole="progressbar"
+      accessibilityLabel={label}
+      accessibilityValue={{ min: 0, max: 100, now: pct, text: `${pct}%` }}
+    >
+      <View style={[s.progressFill, { width: `${pct}%` }]} />
     </View>
   );
 }
@@ -416,6 +442,9 @@ function makeStyles(c: Colors) {
       transform: [{ rotate: '45deg' }],
       marginLeft: 4,
     },
+
+    progressTrack: { height: 8, borderRadius: radius.pill, backgroundColor: c.surface300, overflow: 'hidden', marginBottom: space[4] },
+    progressFill: { height: '100%', borderRadius: radius.pill, backgroundColor: c.brand },
 
     dots: { flexDirection: 'row', gap: 6 },
     dot: { width: 18, height: 6, borderRadius: radius.pill, backgroundColor: c.surface300 },
