@@ -15,7 +15,12 @@ const LAST_UTTERANCE_WAIT_MS = 600;
 
 export type Capture = { frames: Frame[]; utterances: UtteranceSummary[]; seconds: number };
 
-export function useVoice(onUtterance?: (u: UtteranceSummary) => void) {
+/**
+ * `onUnclaimed` gets the capture time of a capture that ended without
+ * `stop()`: the native side stopped it (a rest prompt, the lock) or the
+ * exercise was left mid-capture. It still counts toward the limits (§2.4).
+ */
+export function useVoice(onUtterance?: (u: UtteranceSummary) => void, onUnclaimed?: (seconds: number) => void) {
   const [running, setRunning] = useState(false);
   const [readout, setReadout] = useState<LiveReadout | null>(null);
   const [trace, setTrace] = useState<TracePoint[]>([]);
@@ -26,8 +31,18 @@ export function useVoice(onUtterance?: (u: UtteranceSummary) => void) {
   const readouts = useRef(new LiveReadouts());
   const startedAt = useRef(0);
   const runningRef = useRef(false);
+  const startingRef = useRef(false);
   const onUtt = useRef(onUtterance);
   onUtt.current = onUtterance;
+  const onLost = useRef(onUnclaimed);
+  onLost.current = onUnclaimed;
+  /** Hands the running capture's time to `onUnclaimed`, once. */
+  const release = () => {
+    if (!startedAt.current) return;
+    const seconds = (Date.now() - startedAt.current) / 1000;
+    startedAt.current = 0;
+    onLost.current?.(seconds);
+  };
 
   useEffect(() => {
     const f = NewVoiceAudio.addListener('onFrames', (e) => {
@@ -49,17 +64,25 @@ export function useVoice(onUtterance?: (u: UtteranceSummary) => void) {
       if (!info.running && runningRef.current) {
         runningRef.current = false;
         setRunning(false);
+        release();
       }
     });
     return () => {
       f.remove();
       u.remove();
       i.remove();
+      if (runningRef.current) {
+        runningRef.current = false;
+        release();
+      }
       NewVoiceAudio.stop().catch(() => {});
     };
   }, []);
 
   const start = useCallback(async (options: StartOptions = {}) => {
+    // A second tap while the microphone is starting or on starts nothing.
+    if (startingRef.current || runningRef.current) return false;
+    startingRef.current = true;
     setError(null);
     frames.current = [];
     utterances.current = [];
@@ -75,6 +98,8 @@ export function useVoice(onUtterance?: (u: UtteranceSummary) => void) {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
       return false;
+    } finally {
+      startingRef.current = false;
     }
   }, []);
 

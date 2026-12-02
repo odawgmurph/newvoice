@@ -155,8 +155,16 @@ function LessonRun({ id, isRefresher }: { id: string; isRefresher: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [db, found]);
 
-  // Leaving the lesson stops the microphone.
-  useEffect(() => () => void NewVoiceAudio.stop().catch(() => {}), []);
+  // Leaving the lesson stops the microphone, and saves the voice time of an
+  // exercise left mid-capture (its useVoice reports it as it unmounts).
+  const persistRef = useRef<() => Promise<void>>(async () => {});
+  useEffect(
+    () => () => {
+      void NewVoiceAudio.stop().catch(() => {});
+      setTimeout(() => void persistRef.current().catch(() => {}), 0);
+    },
+    [],
+  );
 
   const session = useCallback(async () => {
     const s = currentSession();
@@ -175,6 +183,7 @@ function LessonRun({ id, isRefresher }: { id: string; isRefresher: boolean }) {
       lessonsDone: s.lessonsDone,
     });
   }, [db]);
+  persistRef.current = persistSession;
 
   /** Decides what comes before exercise `index`: a warm-up, a limit, or the exercise itself. */
   const goTo = async (index: number): Promise<void> => {

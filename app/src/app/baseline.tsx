@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -48,6 +48,11 @@ function errorMessage(e: unknown): string {
 }
 
 export default function BaselineScreen() {
+  // Opened from the Setup lesson: back to it, so it can record its step.
+  // Otherwise home, popping back to it rather than stacking a second one
+  // (after onboarding there is none below, so it replaces this screen).
+  const { from } = useLocalSearchParams<{ from?: string }>();
+  const leave = () => (from === 'lesson' && router.canGoBack() ? router.back() : router.dismissTo('/'));
   const db = useDb();
   const { user, refreshUser } = useApp();
   const s = useStyles();
@@ -187,7 +192,7 @@ export default function BaselineScreen() {
               : 'Each recording is measured on this phone and then discarded. Only the numbers are kept.'}
           </Body>
           {error ? <ErrorText>{error}</ErrorText> : null}
-          <Button label="Not now" kind="quiet" onPress={() => router.replace('/')} />
+          <Button label="Not now" kind="quiet" onPress={() => leave()} />
         </Screen>
       );
 
@@ -267,7 +272,7 @@ export default function BaselineScreen() {
 
     case 'done':
       return (
-        <Screen footer={<Button label="Done" onPress={() => router.replace('/')} />}>
+        <Screen footer={<Button label="Done" onPress={() => leave()} />}>
           <Display>Starting point saved</Display>
           <Body>This is where you are today. Lessons show change from here, never a pass or fail.</Body>
           <SummaryCards summary={phase.summary} />
