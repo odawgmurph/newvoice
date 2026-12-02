@@ -1,32 +1,53 @@
 import { Redirect, router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
 
 import { formatHz, isBaselineSummary, type BaselineSummary } from '../baseline/plan';
 import { currentBaseline } from '../baseline/store';
 import { CURRICULUM } from '../curriculum/content';
 import { findLesson, nextLesson, progress, type UnitProgress } from '../curriculum/progress';
+import type { Lesson } from '../curriculum/types';
 import { celebration, dailyXp, MAX_DAILY_XP, processMetrics, streak } from '../learning/motivation';
 import { planSession, type SessionPlan } from '../learning/plan';
 import { activityByDay, dayState, lessonSkill, loadAttempts, loadSkills, restDays, toRecord } from '../lesson/store';
 import { dayKey, SAFETY } from '../safety/rules';
 import { useApp, useDb } from '../state/AppState';
-import { Body, Button, Caption, Card, ExitButton, Heading, Overline, Screen, Title } from '../ui/kit';
+import type { IconName } from '../ui/icons';
+import {
+  BottomNav,
+  Button,
+  Caption,
+  Card,
+  ExitButton,
+  LessonNode,
+  ListRow,
+  Overline,
+  Pill,
+  ProgressBar,
+  Screen,
+  Title,
+  type NodeState,
+} from '../ui/kit';
 import { radius, space, type, useTheme } from '../ui/theme';
 
-// Home: today's session plan, process metrics, and the unit path in the
-// user's track order (Stages 5–6).
+// Home: the "Sample UI" home board. Today's plan and minutes on top, then
+// the unit path as a winding line of lesson nodes (done, refresher due,
+// current, locked), in the user's track order (Stages 5–6).
 
 type HomeData = {
   baseline: { summary: BaselineSummary | null; completedAt: Date | null } | null;
   path: UnitProgress[];
   plan: SessionPlan;
+  nextId: string | null;
   minutesToday: number;
   hardStop: boolean;
   streakDays: number;
   xpToday: number;
   cheer: string;
 };
+
+/** The path winds left and right like the design board (px from centre). */
+const WAVE = [0, 56, 88, 56, 0, -56, -88, -56];
 
 export default function Home() {
   const { user, quickExit } = useApp();
@@ -64,6 +85,7 @@ export default function Home() {
           baseline: row ? { summary, completedAt: row.completedAt } : null,
           path,
           plan,
+          nextId: next?.lesson.id ?? null,
           minutesToday: day.voicedMinutesToday,
           hardStop: day.hardStopToday,
           streakDays: s.days,
@@ -83,133 +105,191 @@ export default function Home() {
     router.push({ pathname: '/lesson/[id]', params: refresher ? { id: lessonId, refresher: '1' } : { id: lessonId } });
   const speaking = data?.baseline?.summary?.speaking;
   const provisional = user.baselineId != null && data?.baseline != null && data.baseline.summary == null;
+  const refreshers = new Set(data?.plan.refreshers ?? []);
+  const planned = data?.plan.lesson ? findLesson(CURRICULUM, data.plan.lesson)?.lesson : null;
 
   return (
     <Screen
-      edges={['top', 'bottom']}
+      edges={['top']}
       header={
         <>
           <Text style={[styles.brand, { color: c.brand }]}>NewVoice</Text>
-          <ExitButton onPress={quickExit} />
+          <View style={styles.headerRight}>
+            {data ? (
+              <Pill icon="wave" label={`${data.streakDays} day streak`}>
+                {data.streakDays} {data.streakDays === 1 ? 'day' : 'days'}
+              </Pill>
+            ) : null}
+            <ExitButton onPress={quickExit} />
+          </View>
         </>
       }
+      sheet={
+        <BottomNav
+          items={[
+            { icon: 'path', label: 'Path', active: true, onPress: () => {} },
+            { icon: 'mic', label: 'Practice', onPress: () => router.push('/practice') },
+            { icon: 'journal', label: 'Journal', onPress: () => router.push('/journal') },
+            { icon: 'chart', label: 'Progress', onPress: () => router.push('/progress') },
+            { icon: 'me', label: 'Me', onPress: () => router.push('/settings') },
+          ]}
+        />
+      }
     >
-      <Overline>Today</Overline>
       <Card>
+        <View style={styles.todayRow}>
+          <Text style={[type.bodyStrong, { color: c.ink }]}>Today</Text>
+          <Text style={[type.readoutSm, { color: c.inkMuted }]}>
+            {data ? `${Math.round(data.minutesToday)} / ${SAFETY.dailyMaxMin} min` : ' '}
+          </Text>
+        </View>
+        <ProgressBar value={data ? data.minutesToday / SAFETY.dailyMaxMin : 0} label="Voice minutes today" />
         {data?.hardStop ? (
+          <View style={[styles.rest, { backgroundColor: c.restTint }]}>
+            <Text style={[type.bodyStrong, { color: c.rest }]}>Voice rest today</Text>
+            <Text style={[type.body, { color: c.ink }]}>
+              Voice practice is off until tomorrow. Listening lessons and your journal are still open.
+            </Text>
+            <Button label="Voice care" kind="rest" onPress={() => router.push('/voice-care')} />
+          </View>
+        ) : data && (planned || data.plan.refreshers.length) ? (
           <>
-            <Heading>Voice rest today</Heading>
-            <Body>Voice practice is off until tomorrow. Listening lessons and your journal are still open.</Body>
-            <Button label="Voice care" kind="secondary" onPress={() => router.push('/voice-care')} />
-          </>
-        ) : data && (data.plan.lesson || data.plan.refreshers.length) ? (
-          <>
+            {planned ? <Button label={`Start: ${planned.title}`} onPress={() => open(planned.id)} /> : null}
             {data.plan.refreshers.map((id) => (
               <Button key={id} label={`Refresh: ${findLesson(CURRICULUM, id)?.lesson.title ?? id}`} kind="secondary" onPress={() => open(id, true)} />
             ))}
-            {data.plan.lesson ? <Button label={`Next: ${findLesson(CURRICULUM, data.plan.lesson)?.lesson.title}`} onPress={() => open(data.plan.lesson!)} /> : null}
             <Caption>About {data.plan.minutes} minutes, warm-up and cool-down included.</Caption>
           </>
         ) : data && data.minutesToday >= SAFETY.dailyMaxMin ? (
-          <Body>That’s today’s voice practice. Rest well.</Body>
-        ) : (
-          <Body>Nothing due right now. Free practice and listening are always open.</Body>
-        )}
-        {data ? (
-          <View style={styles.stats}>
-            <Stat label="Voice today" value={`${Math.round(data.minutesToday)} / ${SAFETY.dailyMaxMin} min`} />
-            <Stat label="Streak" value={`${data.streakDays} days`} />
-            <Stat label="XP today" value={`${data.xpToday} / ${MAX_DAILY_XP}`} />
-          </View>
+          <Text style={[type.body, styles.gapTop, { color: c.ink }]}>That’s today’s voice practice. Rest well.</Text>
+        ) : data ? (
+          <Text style={[type.body, styles.gapTop, { color: c.ink }]}>Nothing due right now. Free practice and listening are always open.</Text>
         ) : null}
-        {data ? <Caption>{data.cheer}</Caption> : null}
+        {data ? (
+          <Text style={[type.caption, styles.gapTop, { color: c.inkMuted }]}>
+            {data.cheer} {data.xpToday} of {MAX_DAILY_XP} XP today.
+          </Text>
+        ) : null}
       </Card>
 
       {user.baselineId == null || provisional ? (
         <Card>
-          <Heading>Your starting point</Heading>
-          <Body>Six short recordings, about five minutes. Everything you practise is measured against them.</Body>
+          <Text style={[type.heading, { color: c.ink }]}>Your starting point</Text>
+          <Text style={[type.body, styles.gapTop, { color: c.ink }]}>
+            Six short recordings, about five minutes. Everything you practise is measured against them.
+          </Text>
           {provisional ? <Caption>You’re using a starting point from a practice session for now.</Caption> : null}
           <Button label="Record your starting point" onPress={() => router.push('/baseline')} />
         </Card>
       ) : null}
 
-      <Overline>Your path</Overline>
-      {data?.path.map((u) => <UnitRow key={u.unit.id} u={u} onOpen={(id) => open(id)} />)}
+      {data?.path.map((u, ui) => (
+        <UnitPath
+          key={u.unit.id}
+          u={u}
+          previous={ui > 0 ? data.path[ui - 1].unit : null}
+          nextId={data.nextId}
+          refreshers={refreshers}
+          onOpen={open}
+        />
+      ))}
 
       <Overline>More</Overline>
-      <Card>
-        <Button label="Free practice" kind="secondary" onPress={() => router.push('/practice')} />
-        <Button label="Journal" kind="secondary" onPress={() => router.push('/journal')} />
-        <Button label="Progress" kind="secondary" onPress={() => router.push('/progress')} />
-        <Button label="Voice care" kind="secondary" onPress={() => router.push('/voice-care')} />
-        <Button label="How the numbers work" kind="secondary" onPress={() => router.push('/about-numbers')} />
-        {speaking ? <Caption>Starting point: everyday pitch {formatHz(speaking.medianHz)}. {data?.baseline?.completedAt ? `Recorded ${data.baseline.completedAt.toLocaleDateString()}.` : ''}</Caption> : null}
-        {user.baselineId != null && !provisional ? <Button label="Record your starting point again" kind="quiet" onPress={() => router.push('/baseline')} /> : null}
-        {user.developerTools ? <Button label="Capture test" kind="quiet" onPress={() => router.push('/capture')} /> : null}
-      </Card>
-      <Button label="Settings" kind="secondary" onPress={() => router.push('/settings')} />
+      <View style={styles.more}>
+        <ListRow icon="leaf" label="Voice care" detail="Warm-ups, rest and when to see someone" onPress={() => router.push('/voice-care')} />
+        <ListRow icon="info" label="How the numbers work" onPress={() => router.push('/about-numbers')} />
+        {user.baselineId != null && !provisional ? (
+          <ListRow
+            icon="refresh"
+            label="Record your starting point again"
+            detail={
+              speaking
+                ? `Everyday pitch ${formatHz(speaking.medianHz)}${data?.baseline?.completedAt ? `, recorded ${data.baseline.completedAt.toLocaleDateString()}` : ''}`
+                : undefined
+            }
+            onPress={() => router.push('/baseline')}
+          />
+        ) : null}
+        {user.developerTools ? <ListRow icon="pulse" label="Capture test" onPress={() => router.push('/capture')} /> : null}
+      </View>
     </Screen>
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
-  const { c } = useTheme();
-  return (
-    <View style={styles.stat}>
-      <Text style={[type.label, { color: c.inkMuted }]}>{label}</Text>
-      <Text style={[type.readoutSm, { color: c.ink }]}>{value}</Text>
-    </View>
-  );
+function nodeFor(
+  l: { lesson: Lesson; status: 'locked' | 'open' | 'done' },
+  nextId: string | null,
+  refreshers: Set<string>,
+): { state: NodeState; icon: IconName; label: string } {
+  const name = `${l.lesson.title}${l.lesson.checkpoint ? ', checkpoint' : ''}`;
+  if (l.status === 'done' && refreshers.has(l.lesson.id)) return { state: 'refresh', icon: 'refresh', label: `${name}, refresher due` };
+  if (l.status === 'done') return { state: 'done', icon: 'check', label: `${name}, done` };
+  if (l.status === 'locked') return { state: 'locked', icon: 'lock', label: `${name}, locked` };
+  if (l.lesson.id === nextId) return { state: 'current', icon: l.lesson.checkpoint ? 'star' : 'play', label: `${name}, current lesson, start` };
+  return { state: 'open', icon: l.lesson.checkpoint ? 'star' : 'play', label: `${name}, open` };
 }
 
-const STATUS_TEXT = { locked: 'Locked', open: 'Open', complete: 'Complete' } as const;
-
-function UnitRow({ u, onOpen }: { u: UnitProgress; onOpen: (lessonId: string) => void }) {
+function UnitPath({
+  u,
+  previous,
+  nextId,
+  refreshers,
+  onOpen,
+}: {
+  u: UnitProgress;
+  previous: { number: number; title: string } | null;
+  nextId: string | null;
+  refreshers: Set<string>;
+  onOpen: (lessonId: string, refresher?: boolean) => void;
+}) {
   const { c } = useTheme();
-  const [expanded, setExpanded] = useState(u.status === 'open');
+  const locked = u.status === 'locked';
   return (
-    <View style={[styles.unit, { borderColor: u.status === 'open' ? c.brand : c.line, backgroundColor: c.surface200, opacity: u.status === 'locked' ? 0.6 : 1 }]}>
-      <Pressable
-        accessibilityRole="button"
-        accessibilityState={{ expanded, disabled: u.status === 'locked' }}
-        accessibilityLabel={`Unit ${u.unit.number}, ${u.unit.title}, ${STATUS_TEXT[u.status]}`}
-        disabled={u.status === 'locked'}
-        onPress={() => setExpanded(!expanded)}
-      >
-        <Text style={[type.label, { color: c.inkMuted }]}>
-          Unit {u.unit.number} · {STATUS_TEXT[u.status]}
-        </Text>
+    <View style={styles.unit}>
+      <View style={[styles.unitBanner, { backgroundColor: locked ? c.surface300 : u.status === 'complete' ? c.zoneTint : c.surface200 }]}>
+        <Overline>
+          Unit {u.unit.number}
+          {u.status === 'complete' ? ' · complete' : locked ? ' · locked' : ''}
+        </Overline>
         <Title>{u.unit.title}</Title>
-        <Caption>{u.unit.summary}</Caption>
-      </Pressable>
-      {expanded && u.status !== 'locked'
-        ? u.lessons.map((l) => (
-            <Pressable
-              key={l.lesson.id}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: l.status === 'locked' }}
-              disabled={l.status === 'locked'}
-              onPress={() => onOpen(l.lesson.id)}
-              style={[styles.lesson, { borderColor: c.line }]}
-            >
-              <Text style={[type.body, { color: l.status === 'locked' ? c.inkMuted : c.ink }]}>
-                {l.status === 'done' ? '✓ ' : l.status === 'locked' ? '· ' : '→ '}
-                {l.lesson.title}
-                {l.lesson.checkpoint ? ' (checkpoint)' : ''}
-              </Text>
-              <Text style={[type.caption, { color: c.inkMuted }]}>{l.lesson.minutes} min</Text>
-            </Pressable>
-          ))
-        : null}
+        <Text style={[type.body, { fontSize: 15, lineHeight: 21, color: c.inkMuted }]}>{u.unit.summary}</Text>
+      </View>
+      <View style={styles.nodes}>
+        {u.lessons.map((l, i) => {
+          const n = nodeFor(l, nextId, refreshers);
+          const why = () =>
+            Alert.alert(
+              `${l.lesson.title} is locked`,
+              locked && previous
+                ? `It opens when you finish Unit ${previous.number}, ${previous.title}.`
+                : 'It opens when you finish the lesson before it.',
+            );
+          return (
+            <View key={l.lesson.id} style={{ transform: [{ translateX: WAVE[i % WAVE.length] }] }}>
+              <LessonNode
+                state={n.state}
+                icon={n.icon}
+                caption={l.lesson.title}
+                label={n.label}
+                onPress={() => (n.state === 'locked' ? why() : onOpen(l.lesson.id, n.state === 'refresh'))}
+                callout={n.state === 'current' ? { title: `Start · ${l.lesson.minutes} min`, detail: l.lesson.checkpoint ? 'Checkpoint' : u.unit.title } : undefined}
+              />
+            </View>
+          );
+        })}
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   brand: { ...type.title, fontSize: 24, lineHeight: 30 },
-  stats: { flexDirection: 'row', gap: space[2], marginVertical: space[3] },
-  stat: { flex: 1 },
-  unit: { borderWidth: 2, borderRadius: radius.lg, padding: space[4], marginBottom: space[3] },
-  lesson: { flexDirection: 'row', justifyContent: 'space-between', borderTopWidth: 1, paddingVertical: space[3], minHeight: 44 },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: space[2] },
+  todayRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: space[2] },
+  gapTop: { marginTop: space[2] },
+  rest: { borderRadius: radius.md, padding: space[4], marginTop: space[3], gap: space[1] },
+  unit: { marginTop: space[4], marginBottom: space[4] },
+  unitBanner: { borderRadius: radius.lg, padding: space[4], gap: space[1], marginBottom: space[6] },
+  nodes: { alignItems: 'center', gap: space[4] },
+  more: { marginBottom: space[4] },
 });

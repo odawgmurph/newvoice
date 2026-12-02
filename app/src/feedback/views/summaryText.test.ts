@@ -53,9 +53,26 @@ test('a scored utterance gets baseline-relative, neutral lines', () => {
   assert.match(all, /In your zone/);
   assert.match(all, /ending on a rise/);
   assert.match(all, /Brighter than where you started/);
-  assert.match(all, /Lighter than where you started/);
+  assert.match(all, /lighter than your starting point/);
   assert.equal(lines.find((l) => l.label === 'Pitch')!.tone, 'zone');
+  // Nothing to change: no tips.
+  assert.ok(lines.every((l) => !l.tip), JSON.stringify(lines));
 });
+
+test('a dimension with somewhere to go says what it is and what to try (D26)', () => {
+  const heavy = summaryLines(utt(135, { weightIndex: 1.2, resonance: 0.0 }), { baseline: base, pitchZone: zone, f2Zone: null });
+  const weight = heavy.find((l) => l.label.startsWith('Weight'))!;
+  assert.match(weight.text, /You have high vocal weight/);
+  assert.match(weight.tip!, /“aww”/);
+  const pitch = heavy.find((l) => l.label === 'Pitch')!;
+  assert.match(pitch.text, /Under your target zone/);
+  assert.match(pitch.tip!, /mm-hm\?/);
+  const bright = heavy.find((l) => l.label === 'Brightness')!;
+  assert.match(bright.text, /Darker than where you started/);
+  assert.match(bright.tip!, /tongue forward/);
+  const above = summaryLines(utt(230), { baseline: base, pitchZone: zone, f2Zone: null }).find((l) => l.label === 'Pitch')!;
+  assert.match(above.tip!, /Ease back down/);
+}); 
 
 test('above the comfortable range is a caution, not a success (§2.4)', () => {
   const lines = summaryLines(utt(230), { baseline: base, pitchZone: zone, f2Zone: null });

@@ -61,8 +61,9 @@ function Gate() {
       {/* No swipe-back mid-recording; the header's back button still works. */}
       <Stack.Screen name="baseline" options={{ title: 'Starting point', gestureEnabled: false }} />
       <Stack.Screen name="practice" options={{ title: 'Free practice' }} />
-      {/* No swipe-back mid-exercise; the header's back button still works. */}
-      <Stack.Screen name="lesson/[id]" options={{ title: 'Lesson', gestureEnabled: false }} />
+      {/* No swipe-back mid-exercise; the lesson's close button still works. */}
+      {/* The lesson draws its own top bar: close, progress, quick exit. */}
+      <Stack.Screen name="lesson/[id]" options={{ headerShown: false, gestureEnabled: false }} />
       <Stack.Screen name="journal" options={{ title: 'Journal' }} />
       <Stack.Screen name="progress" options={{ title: 'Progress' }} />
       <Stack.Screen name="voice-care" options={{ title: 'Voice care' }} />
