@@ -79,15 +79,6 @@ export function renderVowel(p: VoiceParams, fs = SAMPLE_RATE, rms = 0.1): Float3
   return normalise(out, rms);
 }
 
-/** A pure tone (E1 starts with sine tones). */
-export function renderSine(f0Hz: number, durationS: number, fs = SAMPLE_RATE, rms = 0.1): Float32Array {
-  const n = Math.round(durationS * fs);
-  const out = new Float32Array(n);
-  for (let i = 0; i < n; i++) out[i] = Math.sin((2 * Math.PI * f0Hz * i) / fs);
-  applyRamps(out, fs);
-  return normalise(out, rms);
-}
-
 function applyRamps(x: Float32Array, fs: number, rampS = 0.04) {
   const r = Math.min(Math.round(rampS * fs), x.length >> 1);
   for (let i = 0; i < r; i++) {
@@ -214,9 +205,49 @@ export function renderTrial(t: Trial, fs = SAMPLE_RATE): Float32Array {
   return sequence(t.sounds.map((s) => renderVowel(s, fs)), 0.4, fs);
 }
 
-/** A voice-like tone for pitch matching (E1 progression: tones → voice). */
-export function renderPromptTone(f0Hz: number, kind: 'sine' | 'voice', durationS = 1.5, fs = SAMPLE_RATE): Float32Array {
-  if (kind === 'sine') return renderSine(f0Hz, durationS, fs);
+/**
+ * Peak level of pitch-match prompt tones. Ear-training pairs stay at RMS 0.1
+ * (they are compared with each other); a prompt tone is heard on its own
+ * through a phone speaker, so it is played louder.
+ */
+export const PROMPT_PEAK = 0.6;
+
+/** Harmonics of the plain tone and their amplitudes (1/k: a soft, reed-like tone). */
+export const PLAIN_TONE_HARMONICS = 6;
+
+/**
+ * A plain tone for pitch matching: the fundamental plus five weaker
+ * harmonics (1/k). E1 starts with "sine tones" (handbook §5), but a pure
+ * sine at speaking pitch (about 100–300 Hz) is close to silent on a phone
+ * speaker, which barely reproduces anything that low. With harmonics the
+ * tone is heard at F0 even when the speaker drops the fundamental itself
+ * (the missing-fundamental effect), and it is still a steady, vowel-less
+ * tone, unlike the voice-like tone later in the progression.
+ */
+export function renderPlainTone(f0Hz: number, durationS: number, fs = SAMPLE_RATE): Float32Array {
+  const n = Math.round(durationS * fs);
+  const out = new Float32Array(n);
+  const nyq = fs / 2 - 200;
+  for (let k = 1; k <= PLAIN_TONE_HARMONICS && k * f0Hz < nyq; k++) {
+    const w = (2 * Math.PI * k * f0Hz) / fs;
+    for (let i = 0; i < n; i++) out[i] += Math.sin(w * i) / k;
+  }
+  applyRamps(out, fs);
+  return peakNormalise(out, PROMPT_PEAK);
+}
+
+function peakNormalise(x: Float32Array, peak: number): Float32Array {
+  let m = 0;
+  for (const v of x) m = Math.max(m, Math.abs(v));
+  if (m > 0) for (let i = 0; i < x.length; i++) x[i] *= peak / m;
+  return x;
+}
+
+/** A prompt tone for pitch matching (E1 progression: plain tones → voice). */
+export function renderPromptTone(f0Hz: number, kind: 'plain' | 'voice', durationS = 1.5, fs = SAMPLE_RATE): Float32Array {
+  // Anything but 'voice' (such as an older file's 'sine') gets the plain tone.
+  if (kind !== 'voice') return renderPlainTone(f0Hz, durationS, fs);
   // A hummed "mm": low F1 and weak upper formants.
-  return renderVowel({ f0Hz, formantsHz: [280, 1300, 2500, 3300, 4200], formantScale: 1, lightnessDb: 4, durationS }, fs);
+  const mm = renderVowel({ f0Hz, formantsHz: [280, 1300, 2500, 3300, 4200], formantScale: 1, lightnessDb: 4, durationS }, fs);
+  return peakNormalise(mm, PROMPT_PEAK);
 }

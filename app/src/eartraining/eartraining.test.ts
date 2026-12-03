@@ -2,7 +2,20 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { answer, DIFFERENCES, LEVELS, startStaircase } from './staircase.ts';
-import { envelope, makeTrial, renderTrial, renderVowel, rng, SAMPLE_RATE, sourceAmplitude, wavBytes } from './synth.ts';
+import {
+  envelope,
+  makeTrial,
+  PLAIN_TONE_HARMONICS,
+  PROMPT_PEAK,
+  renderPlainTone,
+  renderPromptTone,
+  renderTrial,
+  renderVowel,
+  rng,
+  SAMPLE_RATE,
+  sourceAmplitude,
+  wavBytes,
+} from './synth.ts';
 
 test('3-down/1-up converges near 79% correct (handbook ~80%)', () => {
   // A simulated listener whose accuracy falls with level: threshold near level 5.
@@ -91,4 +104,31 @@ test('the formant envelope peaks near each formant', () => {
   const f = [700, 1200, 2600, 3400];
   assert.ok(envelope(700, f) > envelope(450, f) && envelope(700, f) > envelope(950, f));
   assert.ok(envelope(1200, f) > envelope(1000, f));
+});
+
+test('prompt tones are at full level; an unknown timbre gets the plain tone', () => {
+  for (const kind of ['plain', 'voice'] as const) {
+    const x = renderPromptTone(165, kind);
+    const peak = x.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+    assert.ok(Math.abs(peak - PROMPT_PEAK) < 1e-6, `${kind} peak ${peak}`);
+  }
+  assert.deepEqual(renderPromptTone(165, 'sine' as 'plain'), renderPromptTone(165, 'plain'));
+});
+
+test('the plain tone has harmonics above a phone speaker’s low cut-off', () => {
+  // Energy at harmonic k, by correlation with a sine and cosine at k·F0.
+  const f0 = 165;
+  const x = renderPlainTone(f0, 1);
+  const amp = (f: number) => {
+    let re = 0;
+    let im = 0;
+    for (let i = 0; i < x.length; i++) {
+      re += x[i] * Math.cos((2 * Math.PI * f * i) / SAMPLE_RATE);
+      im += x[i] * Math.sin((2 * Math.PI * f * i) / SAMPLE_RATE);
+    }
+    return Math.hypot(re, im);
+  };
+  const h = Array.from({ length: PLAIN_TONE_HARMONICS }, (_, k) => amp((k + 1) * f0));
+  for (let k = 1; k < h.length; k++) assert.ok(Math.abs(h[k] / h[0] - 1 / (k + 1)) < 0.02, `harmonic ${k + 1}`);
+  assert.ok(amp((PLAIN_TONE_HARMONICS + 1) * f0) / h[0] < 0.01);
 });
