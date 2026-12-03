@@ -182,8 +182,9 @@ def test_prompt_tones_are_at_pitch_and_survive_a_phone_speaker(stimuli):
                 found.append(f"{tone['name']} ({label}): F0 {got:.1f} Hz, want {want}")
         # Most of the tone's level gets through the speaker model: at 110 Hz
         # it loses about 12 dB, where a pure sine loses about 64.
-        if tone["kind"] == "plain" and rms_db(y) - rms_db(x) < -15:
-            found.append(f"{tone['name']}: loses {rms_db(x) - rms_db(y):.1f} dB through the speaker")
+        loss = rms_db(x) - rms_db(y)
+        if tone["kind"] == "plain" and loss > 15:
+            found.append(f"{tone['name']}: loses {loss:.1f} dB through the speaker")
     assert found == []
 
 
