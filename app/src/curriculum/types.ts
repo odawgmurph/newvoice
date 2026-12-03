@@ -126,8 +126,11 @@ export type MatchPitchExercise = Base & {
   sound: string;
   /** Targets in semitones above the baseline median; capped below the comfortable p90. */
   offsetsSt: number[];
-  /** Tone timbre: a pure tone first, a voice-like tone later (E1 progression). */
-  tone: 'sine' | 'voice';
+  /**
+   * Tone timbre (E1 progression): a plain tone first, a voice-like tone later.
+   * The plain tone has a few weak harmonics so phone speakers can play it (D28).
+   */
+  tone: 'plain' | 'voice';
 };
 export type GlideExercise = Base & { type: 'glide'; sound: string; direction: 'up' | 'down' | 'up-down'; reps: number };
 export type HoldExercise = Base & {

@@ -14,6 +14,10 @@ and measures them independently:
   F0, where LPC is reliable (§3.3: at higher F0 it snaps to harmonics):
   F1/F2 sit within the handbook's ±5-8% of the synthesiser's targets, and
   brightness pairs differ by the asked ratio.
+
+Pitch-match prompt tones (E1) are checked the same way: Praat F0 within 1%
+of the target, also after a high-pass that stands in for a phone speaker,
+which reproduces little below a few hundred hertz (D28).
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ import numpy as np
 import parselmouth
 import pytest
 from scipy.io import wavfile
+from scipy.signal import butter, sosfiltfilt
 
 from validation import praat
 from validation.corpus import REPO_ROOT, Case
@@ -140,3 +145,52 @@ def test_each_pair_differs_only_in_its_dimension(stimuli):
     out, data = stimuli
     assert len(data["items"]) == 27
     assert [m for item in data["items"] for m in problems(out, item)] == []
+
+
+# A crude small-speaker model: 4th-order Butterworth high-pass at 400 Hz.
+SPEAKER_HP_HZ = 400
+
+
+def speaker(x: np.ndarray, rate: int) -> np.ndarray:
+    return sosfiltfilt(butter(4, SPEAKER_HP_HZ, "highpass", fs=rate, output="sos"), x)
+
+
+def praat_f0(x: np.ndarray, rate: int) -> float:
+    snd = parselmouth.Sound(x, sampling_frequency=rate)
+    pitch = snd.to_pitch_ac(time_step=0.01, pitch_floor=60, pitch_ceiling=500)
+    return pitch.get_value_at_time(snd.duration / 2)
+
+
+def rms_db(x: np.ndarray) -> float:
+    return 20 * np.log10(np.sqrt(np.mean(x**2)))
+
+
+def test_prompt_tones_are_at_pitch_and_survive_a_phone_speaker(stimuli):
+    out, data = stimuli
+    assert len(data["tones"]) == 8
+    found = []
+    for tone in data["tones"]:
+        x, rate = load(out / f"{tone['name']}.wav")
+        want = tone["f0Hz"]
+        peak = np.max(np.abs(x))
+        if not 0.55 < peak < 0.65:
+            found.append(f"{tone['name']}: peak {peak:.3f}")
+        y = speaker(x, rate)
+        for label, sig in (("full", x), ("speaker", y)):
+            got = praat_f0(sig, rate)
+            if not abs(got / want - 1) < 0.01:
+                found.append(f"{tone['name']} ({label}): F0 {got:.1f} Hz, want {want}")
+        # Most of the tone's level gets through the speaker model: at 110 Hz
+        # it loses about 12 dB, where a pure sine loses about 64.
+        loss = rms_db(x) - rms_db(y)
+        if tone["kind"] == "plain" and loss > 15:
+            found.append(f"{tone['name']}: loses {loss:.1f} dB through the speaker")
+    assert found == []
+
+
+def test_a_pure_sine_would_not_survive_a_phone_speaker():
+    # Why the plain tone has harmonics: a sine at speaking pitch nearly vanishes.
+    rate = 22050
+    t = np.arange(int(1.5 * rate)) / rate
+    x = 0.6 * np.sin(2 * np.pi * 165 * t)
+    assert rms_db(speaker(x, rate)) - rms_db(x) < -30

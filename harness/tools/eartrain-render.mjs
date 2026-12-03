@@ -1,12 +1,13 @@
 // Renders ear-training stimuli with the app's synthesiser
 // (app/src/eartraining/synth.ts) for harness/tests/test_eartraining.py.
 // Usage: node --experimental-strip-types eartrain-render.mjs <out-dir>
-// Writes one WAV per sound and stimuli.json with the parameters asked for.
+// Writes one WAV per sound and stimuli.json with the parameters asked for,
+// plus the pitch-match prompt tones (E1) at a few F0s.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { DIFFERENCES } from '../../app/src/eartraining/staircase.ts';
-import { makeTrial, renderVowel, SAMPLE_RATE, wavBytes } from '../../app/src/eartraining/synth.ts';
+import { makeTrial, renderPromptTone, renderVowel, SAMPLE_RATE, wavBytes } from '../../app/src/eartraining/synth.ts';
 
 const out = process.argv[2];
 mkdirSync(out, { recursive: true });
@@ -29,4 +30,12 @@ for (const dimension of ['pitch', 'brightness', 'weight']) {
     }
   }
 }
-writeFileSync(join(out, 'stimuli.json'), JSON.stringify({ sampleRate: SAMPLE_RATE, items }, null, 1));
+const tones = [];
+for (const kind of ['plain', 'voice']) {
+  for (const f0Hz of [110, 165, 220, 280]) {
+    const name = `tone-${kind}-${f0Hz}`;
+    writeFileSync(join(out, `${name}.wav`), wavBytes(renderPromptTone(f0Hz, kind)));
+    tones.push({ name, kind, f0Hz });
+  }
+}
+writeFileSync(join(out, 'stimuli.json'), JSON.stringify({ sampleRate: SAMPLE_RATE, items, tones }, null, 1));

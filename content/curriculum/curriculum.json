@@ -284,7 +284,7 @@
               "pass": { "kind": "pitch-match", "toleranceCents": 50, "holdMs": 600, "required": 6 },
               "sound": "mm",
               "offsetsSt": [0, -1, 1, 0, 2, -2, 1, 0],
-              "tone": "sine"
+              "tone": "plain"
             }
           ]
         },
