@@ -17,6 +17,7 @@ import {
   Field,
   Heading,
   Screen,
+  SHOW_EXIT_BUTTON,
   StepDots,
 } from '../ui/kit';
 
@@ -41,7 +42,7 @@ type StepProps = {
   showFooter?: boolean;
 };
 
-/** One onboarding step: back · step dots · Exit, the content, and a pinned action. */
+/** One onboarding step: back · step dots · Exit (not on iOS), the content, and a pinned action. */
 function StepScreen({
   step,
   onBack,
@@ -60,7 +61,7 @@ function StepScreen({
         <>
           {step > 0 ? <BackButton onPress={onBack} /> : <View style={{ width: 44 }} />}
           <StepDots count={STEPS.length} current={step} />
-          <ExitButton onPress={onExit} />
+          {SHOW_EXIT_BUTTON ? <ExitButton onPress={onExit} /> : <View style={{ width: 44 }} />}
         </>
       }
       footer={showFooter ? <Button label={action} onPress={onAction ?? onNext} disabled={!canContinue} /> : undefined}
@@ -254,8 +255,10 @@ export default function Onboarding() {
         <StepScreen key={step} {...nav} showFooter={!settingPin} action={pinSet ? 'Continue' : 'Skip for now'}>
           <Display>Keep it private</Display>
           <Body>
-            A PIN keeps NewVoice locked whenever you leave it. It's optional. Exit, at the top of every screen, blanks
-            the app at once; press and hold the blank screen to come back.
+            A PIN keeps NewVoice locked whenever you leave it. It's optional.{' '}
+            {SHOW_EXIT_BUTTON
+              ? 'Exit, at the top of every screen, blanks the app at once; press and hold the blank screen to come back.'
+              : 'Shaking the phone blanks the app at once; press and hold the blank screen to come back. You can turn this off in Settings.'}
           </Body>
           {pinSet ? (
             <Card>

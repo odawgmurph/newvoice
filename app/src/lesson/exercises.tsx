@@ -33,6 +33,7 @@ import { classifyPitch, f2Zone, GOAL_RESONANCE_POSITION, stToHz, type PitchZone 
 import { feedbackMode, practiceOrder } from '../learning/practice';
 import { Body, Button, Caption, Card, Choice, ErrorText, ExerciseHeading, FeedbackSheet, Field, Heading, MicButton, RoundButton } from '../ui/kit';
 import { radius, space, type, useTheme } from '../ui/theme';
+import { stepFraction } from './flow';
 import { freeSpeech, HOP_S, melodyUtterances, pitchTrack, vowelScore, weightEvidence, whisperF2, zoneFrames } from './evidence';
 import { play, stopPlayback } from './playback';
 import { useVoice } from './useVoice';
@@ -63,6 +64,8 @@ export type ExerciseCtx = {
   evidenceOf: <T>(exerciseId: string) => Promise<T | null>;
   /** Journal saving. */
   saveJournal: (text: string, prompt: string) => Promise<void>;
+  /** How far through this exercise the user is (0–1), for the lesson's progress bar. */
+  reportProgress?: (fraction: number) => void;
 };
 
 export type ExerciseProps<E extends C.Exercise = C.Exercise> = {
@@ -114,7 +117,7 @@ function NeedsBaseline() {
   return (
     <Card>
       <Body>This exercise measures against your starting point, which isn’t recorded yet.</Body>
-      <Button label="Record your starting point" onPress={() => router.push('/baseline')} />
+      <Button label="Record your starting point" onPress={() => router.push({ pathname: '/baseline', params: { from: 'lesson' } })} />
     </Card>
   );
 }
@@ -194,6 +197,14 @@ function F2Readout({ hz, target, label = 'Brightness (F2)' }: { hz: number | nul
   );
 }
 
+/** Reports this exercise's progress to the lesson whenever it changes. */
+function useReportProgress(ctx: ExerciseCtx, fraction: number) {
+  const report = ctx.reportProgress;
+  useEffect(() => {
+    report?.(fraction);
+  }, [report, fraction]);
+}
+
 const outcomeFor = (pass: C.Criterion, evaluate: () => Outcome): Outcome => (pass.kind === 'completion' ? completed() : evaluate());
 
 // ——— Info ———
@@ -207,7 +218,7 @@ function InfoView({ exercise: e, ctx, onDone }: ExerciseProps<C.InfoExercise>) {
         <Body key={p}>{p}</Body>
       ))}
       {needsBaseline && !ctx.baselineStored ? (
-        <Button label="Record your starting point" onPress={() => router.push('/baseline')} />
+        <Button label="Record your starting point" onPress={() => router.push({ pathname: '/baseline', params: { from: 'lesson' } })} />
       ) : null}
       <Button
         label="Continue"
@@ -232,6 +243,7 @@ export function SovtView({ exercise: e, ctx, onDone }: ExerciseProps<C.SovtExerc
     return () => clearTimeout(t);
   }, [left]);
   const finished = left === 0;
+  useReportProgress(ctx, stepFraction(step + (finished ? 1 : 0), e.steps.length));
   const next = () => {
     ctx.addVoicedSeconds(s.seconds);
     if (step + 1 < e.steps.length) {
@@ -272,6 +284,7 @@ function ListenView({ exercise: e, ctx, onDone }: ExerciseProps<C.ListenExercise
   const [last, setLast] = useState<boolean | null>(null);
   const trial = useMemo(() => makeTrial(e.dimension, e.format, difference(e.dimension, stair.level), ctx.seed * 1000 + i), [e, stair.level, ctx.seed, i]);
   useEffect(() => () => stopPlayback(), []);
+  useReportProgress(ctx, stepFraction(i + (last != null ? 1 : 0), e.trials));
 
   const listen = async () => {
     setBusy(true);
@@ -329,7 +342,7 @@ function ListenView({ exercise: e, ctx, onDone }: ExerciseProps<C.ListenExercise
 const ITEM_SECONDS = 4;
 
 function MatchPitchView({ exercise: e, ctx, onDone }: ExerciseProps<C.MatchPitchExercise>) {
-  const voice = useVoice(ctx.onUtterance);
+  const voice = useVoice(ctx.onUtterance, ctx.addVoicedSeconds);
   const [i, setI] = useState(0);
   const [items, setItems] = useState<PitchMatchItem[]>([]);
   const [phase, setPhase] = useState<'listen' | 'sing' | 'result'>('listen');
@@ -339,10 +352,12 @@ function MatchPitchView({ exercise: e, ctx, onDone }: ExerciseProps<C.MatchPitch
     [zone, ctx.baseline, e.offsetsSt, ctx.acquired, ctx.seed],
   );
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const finishing = useRef(false);
   useEffect(() => () => {
     if (timer.current) clearTimeout(timer.current);
     stopPlayback();
   }, []);
+  useReportProgress(ctx, stepFraction(items.length, targets.length));
   if (!zone || !ctx.baseline) return <NeedsBaseline />;
   const target = targets[i];
   const tolerance = e.pass.kind === 'pitch-match' ? e.pass.toleranceCents : 50;
@@ -354,10 +369,15 @@ function MatchPitchView({ exercise: e, ctx, onDone }: ExerciseProps<C.MatchPitch
   };
   const sing = async () => {
     if (!(await voice.start({ formantCeilingHz: ctx.formantCeilingHz ?? undefined }))) return;
+    finishing.current = false;
     setPhase('sing');
+    if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => void finishItem(), ITEM_SECONDS * 1000);
   };
   const finishItem = async () => {
+    // The timer and the Done button can both fire; only the first counts.
+    if (finishing.current) return;
+    finishing.current = true;
     if (timer.current) clearTimeout(timer.current);
     const cap = await voice.stop();
     ctx.addVoicedSeconds(cap.seconds);
@@ -419,9 +439,10 @@ function MatchPitchView({ exercise: e, ctx, onDone }: ExerciseProps<C.MatchPitch
 // ——— Glides (E2, E4, E5) ———
 
 function GlideView({ exercise: e, ctx, onDone }: ExerciseProps<C.GlideExercise>) {
-  const voice = useVoice(ctx.onUtterance);
+  const voice = useVoice(ctx.onUtterance, ctx.addVoicedSeconds);
   const [rep, setRep] = useState(0);
   const zone = ctx.pitchZone;
+  useReportProgress(ctx, stepFraction(rep, e.reps));
   const toggle = async () => {
     if (voice.running) {
       const cap = await voice.stop();
@@ -451,11 +472,12 @@ function GlideView({ exercise: e, ctx, onDone }: ExerciseProps<C.GlideExercise>)
 // ——— Hold the zones (E3, E9, E14) ———
 
 function HoldView({ exercise: e, ctx, onDone }: ExerciseProps<C.HoldExercise>) {
-  const voice = useVoice(ctx.onUtterance);
+  const voice = useVoice(ctx.onUtterance, ctx.addVoicedSeconds);
   const [i, setI] = useState(-1);
   const items = useMemo(() => practiceOrder(e.items, ctx.acquired, ctx.seed), [e.items, ctx.acquired, ctx.seed]);
   const zone = e.zones.includes('pitch') ? ctx.pitchZone : null;
   const fz = e.vowel && ctx.baseline ? f2Zone(ctx.baseline, ctx.goal, e.vowel, ctx.level) : null;
+  useReportProgress(ctx, stepFraction(Math.max(0, i), items.length));
   if (!ctx.baseline) return <NeedsBaseline />;
   const live = feedbackMode(ctx.mastery, 0) === 'live';
 
@@ -503,14 +525,16 @@ function HoldView({ exercise: e, ctx, onDone }: ExerciseProps<C.HoldExercise>) {
 type WhisperEvidence = { f2Hz: number | null };
 
 function WhisperView({ exercise: e, ctx, onDone }: ExerciseProps<C.WhisperExercise>) {
-  const voice = useVoice(ctx.onUtterance);
+  const voice = useVoice(ctx.onUtterance, ctx.addVoicedSeconds);
   const [left, setLeft] = useState<number | null>(null);
   const [reference, setReference] = useState<number | null>(null);
   const [retry, setRetry] = useState<string | null>(null);
+  const evidenceOf = ctx.evidenceOf;
   useEffect(() => {
     if (e.condition !== 'target') return;
-    void ctx.evidenceOf<WhisperEvidence>('u4-neutral').then((ev) => setReference(ev?.f2Hz ?? null));
-  }, [ctx, e.condition]);
+    void evidenceOf<WhisperEvidence>('u4-neutral').then((ev) => setReference(ev?.f2Hz ?? null));
+  }, [evidenceOf, e.condition]);
+  useReportProgress(ctx, left == null ? 0 : stepFraction(e.seconds - left, e.seconds));
   useEffect(() => {
     if (left == null) return;
     if (left <= 0) {
@@ -556,11 +580,12 @@ function WhisperView({ exercise: e, ctx, onDone }: ExerciseProps<C.WhisperExerci
 const RUNG_SECONDS = 3;
 
 function LadderView({ exercise: e, ctx, onDone }: ExerciseProps<C.VowelLadderExercise>) {
-  const voice = useVoice(ctx.onUtterance);
+  const voice = useVoice(ctx.onUtterance, ctx.addVoicedSeconds);
   const [i, setI] = useState(0);
   const [scores, setScores] = useState<Record<string, number | null>>({});
   const [busy, setBusy] = useState(false);
   const rung = e.vowels[i];
+  useReportProgress(ctx, stepFraction(Object.keys(scores).length, e.vowels.length));
   if (!ctx.baseline) return <NeedsBaseline />;
   const fz = f2Zone(ctx.baseline, ctx.goal, rung.code, ctx.level);
   const go = async () => {
@@ -594,9 +619,10 @@ function LadderView({ exercise: e, ctx, onDone }: ExerciseProps<C.VowelLadderExe
 type ReadEvidence = { rangeSt: number | null; pitchShare: number | null };
 
 function ReadView({ exercise: e, ctx, onDone }: ExerciseProps<C.ReadExercise>) {
-  const voice = useVoice(ctx.onUtterance);
+  const voice = useVoice(ctx.onUtterance, ctx.addVoicedSeconds);
   const [i, setI] = useState(-1);
   const starts = useRef<number[]>([]);
+  useReportProgress(ctx, stepFraction(Math.max(0, i), e.lines.length));
   if (!ctx.baseline && e.pass.kind !== 'completion') return <NeedsBaseline />;
   const live = feedbackMode(ctx.mastery, 0) === 'live';
   const start = async () => {
@@ -642,9 +668,10 @@ function ReadView({ exercise: e, ctx, onDone }: ExerciseProps<C.ReadExercise>) {
 // ——— Free speech (Unit 9) ———
 
 function FreeSpeechView({ exercise: e, ctx, onDone }: ExerciseProps<C.FreeSpeechExercise>) {
-  const voice = useVoice(ctx.onUtterance);
+  const voice = useVoice(ctx.onUtterance, ctx.addVoicedSeconds);
   const [left, setLeft] = useState<number | null>(null);
   const prompt = e.prompts[ctx.seed % e.prompts.length];
+  useReportProgress(ctx, left == null ? 0 : stepFraction(e.seconds - left, e.seconds));
   useEffect(() => {
     if (left == null) return;
     if (left <= 0) {
@@ -691,12 +718,13 @@ function FreeSpeechView({ exercise: e, ctx, onDone }: ExerciseProps<C.FreeSpeech
 // ——— Self-rating (Unit 8, E19) ———
 
 function SelfRateView({ exercise: e, ctx, onDone }: ExerciseProps<C.SelfRateExercise>) {
-  const voice = useVoice(ctx.onUtterance);
+  const voice = useVoice(ctx.onUtterance, ctx.addVoicedSeconds);
   const [i, setI] = useState(0);
   const [ratings, setRatings] = useState<number[]>([]);
   const [rating, setRating] = useState<number | null>(null);
   const [captured, setCaptured] = useState<number[]>([]);
   const [pitchFrames, setPitchFrames] = useState<(number | null)[]>([]);
+  useReportProgress(ctx, stepFraction(ratings.length, e.items.length));
   const toggle = async () => {
     if (voice.running) {
       const cap = await voice.stop();
