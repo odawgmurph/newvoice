@@ -128,7 +128,7 @@ export type MatchPitchExercise = Base & {
   offsetsSt: number[];
   /**
    * Tone timbre (E1 progression): a plain tone first, a voice-like tone later.
-   * The plain tone has a few weak harmonics so phone speakers can play it (D27).
+   * The plain tone has a few weak harmonics so phone speakers can play it (D28).
    */
   tone: 'plain' | 'voice';
 };

@@ -9,7 +9,7 @@ import { user as userTable } from '../db/schema';
 import { PinSetup } from '../privacy/PinSetup';
 import { biometricAvailable, biometricEnabled, removePin, setBiometricEnabled } from '../privacy/pinStore';
 import { useApp, useDb } from '../state/AppState';
-import { Body, Button, Caption, Card, Choice, ErrorText, Heading, Screen, Toggle } from '../ui/kit';
+import { Body, Button, Caption, Card, Choice, ErrorText, Heading, Screen, SHOW_EXIT_BUTTON, Toggle } from '../ui/kit';
 
 export default function Settings() {
   const db = useDb();
@@ -178,10 +178,16 @@ export default function Settings() {
       <Heading>Quick exit</Heading>
       <Card>
         <Body muted>
-          Exit, at the top of every screen, blanks NewVoice at once and stops the microphone. Press and hold the blank
-          screen for a moment to come back{pinSet ? ', then enter your PIN' : ''}.
+          {SHOW_EXIT_BUTTON
+            ? 'Exit, at the top of every screen, blanks NewVoice at once and stops the microphone.'
+            : 'Shaking the phone blanks NewVoice at once and stops the microphone.'}{' '}
+          Press and hold the blank screen for a moment to come back{pinSet ? ', then enter your PIN' : ''}.
         </Body>
-        <Toggle label="Shake the phone to exit too" value={user?.shakeToExit ?? true} onChange={(on) => void update({ shakeToExit: on })} />
+        <Toggle
+          label={SHOW_EXIT_BUTTON ? 'Shake the phone to exit too' : 'Shake the phone to exit'}
+          value={user?.shakeToExit ?? true}
+          onChange={(on) => void update({ shakeToExit: on })}
+        />
       </Card>
 
       <Heading>Your data</Heading>

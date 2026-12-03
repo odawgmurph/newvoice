@@ -9,7 +9,7 @@ import { View } from 'react-native';
 
 import { Cover, DbErrorScreen, LockScreen, ShakeToExit, SwitcherShield } from '../privacy/Gates';
 import { AppStateProvider, useApp } from '../state/AppState';
-import { ExitButton } from '../ui/kit';
+import { ExitButton, SHOW_EXIT_BUTTON } from '../ui/kit';
 import { fonts, useTheme } from '../ui/theme';
 
 // The capture spike keeps its own dark look; its header matches it.
@@ -51,8 +51,8 @@ function Gate() {
         headerShadowVisible: false,
         contentStyle: { backgroundColor: c.surface100 },
         // Quick exit is on every screen (handbook §4.3); screens without the
-        // navigation header draw it in their own header.
-        headerRight: () => <ExitButton onPress={quickExit} />,
+        // navigation header draw it in their own header. Not on iOS (D26).
+        headerRight: SHOW_EXIT_BUTTON ? () => <ExitButton onPress={quickExit} /> : undefined,
       }}
     >
       <Stack.Screen name="index" options={{ headerShown: false }} />

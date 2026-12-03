@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import {
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -262,9 +263,17 @@ export function Gap({ size = space[3] }: { size?: number }) {
   return <View style={{ height: size }} />;
 }
 
-/** nv-exit: the quick-exit pill, on every screen. */
+/**
+ * Whether the quick-exit pill is drawn. Not on iOS: an iOS app can't close
+ * itself and the owner doesn't want the pill there (D26); shake to exit, the
+ * PIN lock and the app-switcher shield stay. Android keeps it.
+ */
+export const SHOW_EXIT_BUTTON = Platform.OS !== 'ios';
+
+/** nv-exit: the quick-exit pill, on every screen (not on iOS, see SHOW_EXIT_BUTTON). */
 export function ExitButton({ onPress }: { onPress: () => void }) {
   const s = useStyles();
+  if (!SHOW_EXIT_BUTTON) return null;
   return (
     <Pressable
       onPress={onPress}
@@ -311,7 +320,7 @@ export function StepDots({ count, current }: { count: number; current: number })
 /** nv-progress: a pill track filled in the zone colour. */
 export function ProgressBar({ value, label, style }: { value: number; label?: string; style?: object }) {
   const s = useStyles();
-  const pct = Math.max(0, Math.min(1, value)) * 100;
+  const pct = Math.max(0, Math.min(1, Number.isFinite(value) ? value : 0)) * 100;
   return (
     <View
       style={[s.track, style]}
