@@ -17,7 +17,7 @@ and measures them independently:
 
 Pitch-match prompt tones (E1) are checked the same way: Praat F0 within 1%
 of the target, also after a high-pass that stands in for a phone speaker,
-which reproduces little below a few hundred hertz (D26).
+which reproduces little below a few hundred hertz (D27).
 """
 
 from __future__ import annotations

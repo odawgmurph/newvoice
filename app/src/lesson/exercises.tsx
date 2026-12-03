@@ -25,12 +25,13 @@ import { pitchTargets } from '../curriculum/items';
 import type * as C from '../curriculum/types';
 import { answer, difference, startStaircase } from '../eartraining/staircase';
 import { makeTrial, renderPromptTone, renderTrial } from '../eartraining/synth';
+import { listenCoaching, livePitchCue, matchCoaching } from '../feedback/coaching';
 import { pitchAxis } from '../feedback/geometry';
 import type { Baseline, Goal, UtteranceSummary } from '../feedback/types';
 import { PitchTrace } from '../feedback/views/PitchTrace';
-import { f2Zone, GOAL_RESONANCE_POSITION, stToHz, type PitchZone } from '../feedback/zones';
+import { classifyPitch, f2Zone, GOAL_RESONANCE_POSITION, stToHz, type PitchZone } from '../feedback/zones';
 import { feedbackMode, practiceOrder } from '../learning/practice';
-import { Body, Button, Caption, Card, ErrorText, Field, Heading, Title } from '../ui/kit';
+import { Body, Button, Caption, Card, Choice, ErrorText, ExerciseHeading, FeedbackSheet, Field, Heading, MicButton, RoundButton } from '../ui/kit';
 import { radius, space, type, useTheme } from '../ui/theme';
 import { freeSpeech, HOP_S, melodyUtterances, pitchTrack, vowelScore, weightEvidence, whisperF2, zoneFrames } from './evidence';
 import { play, stopPlayback } from './playback';
@@ -41,6 +42,8 @@ import { useVoice } from './useVoice';
 // numbers only; audio never reaches JavaScript (D1).
 
 export type ExerciseCtx = {
+  /** The lesson's name, shown above each exercise's instruction. */
+  overline: string;
   baseline: Baseline | null;
   goal: Goal | null;
   level: number;
@@ -102,13 +105,9 @@ export function ExerciseView(p: ExerciseProps) {
 
 // ——— Shared pieces ———
 
-function Prompt({ e }: { e: C.Exercise }) {
-  return (
-    <>
-      <Title>{e.title}</Title>
-      {e.prompt ? <Body>{e.prompt}</Body> : null}
-    </>
-  );
+function Prompt({ e, ctx, step }: { e: C.Exercise; ctx?: ExerciseCtx; step?: string }) {
+  const overline = [ctx?.overline, step].filter(Boolean).join(' · ');
+  return <ExerciseHeading overline={overline || undefined} title={e.title} body={e.prompt || undefined} />;
 }
 
 function NeedsBaseline() {
@@ -148,8 +147,34 @@ function Pills({ n, value, onPick, label }: { n: number; value: number | null; o
 /** Live pitch view; hidden in summary mode (feedback fading, §2.5). */
 function LivePitch({ voice, zone, live, extra }: { voice: ReturnType<typeof useVoice>; zone: PitchZone | null; live: boolean; extra?: number[] }) {
   const axis = useMemo(() => pitchAxis(zone ? [zone.lo, zone.hi, zone.comfortableP90St, ...(extra ?? [])] : extra ?? []), [zone, extra]);
-  if (!live) return <Caption>{voice.running ? 'Listening. Feedback comes at the end.' : ' '}</Caption>;
-  return <PitchTrace points={voice.trace} tEnd={voice.now} axis={axis} zone={zone} />;
+  if (!live) {
+    return voice.running ? (
+      <Card>
+        <Heading>Feedback after you finish</Heading>
+        <Body>Live feedback is resting for this round. Trust your ear; you’ll hear how it went at the end.</Body>
+      </Card>
+    ) : null;
+  }
+  return (
+    <>
+      <PitchTrace points={voice.trace} tEnd={voice.now} axis={axis} zone={zone} />
+      {zone && voice.running ? <LiveCue zone={zone} st={voice.readout?.pitchSt ?? null} /> : null}
+    </>
+  );
+}
+
+/** Where the voice is right now and what to do about it (external focus, §2.5). */
+function LiveCue({ zone, st }: { zone: PitchZone; st: number | null }) {
+  const { c } = useTheme();
+  const cls = st != null && Number.isFinite(st) ? classifyPitch(st, zone) : null;
+  const { state, cue } = livePitchCue(cls);
+  const colour = cls === 'in' ? c.zone : cls === 'above-comfortable' ? c.dimBrightness : cls ? c.dimPitch : c.inkMuted;
+  return (
+    <View style={styles.cue} accessibilityLiveRegion="polite">
+      <Text style={[type.label, { color: colour }]}>{state}</Text>
+      {cue ? <Text style={[type.body, { color: c.ink }]}>{cue}</Text> : null}
+    </View>
+  );
 }
 
 function F2Readout({ hz, target, label = 'Brightness (F2)' }: { hz: number | null; target: { lo: number; hi: number } | null; label?: string }) {
@@ -160,6 +185,11 @@ function F2Readout({ hz, target, label = 'Brightness (F2)' }: { hz: number | nul
       <Text style={[type.label, { color: c.inkMuted }]}>{label}</Text>
       <Text style={[type.readout, { color: c.ink }]}>{hz != null ? `${Math.round(hz)} Hz` : '—'}</Text>
       {target ? <Text style={[type.caption, { color: c.inkMuted }]}>Band {Math.round(target.lo)}–{Math.round(target.hi)} Hz</Text> : null}
+      {hz != null && target != null ? (
+        <Text style={[type.body, { color: c.ink, marginTop: space[1] }]}>
+          {inZone ? 'In your band. Keep that shape.' : hz < target.lo ? 'Darker than your band: bring your tongue forward and smile slightly.' : 'Brighter than your band: relax the smile a little.'}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -172,7 +202,7 @@ function InfoView({ exercise: e, ctx, onDone }: ExerciseProps<C.InfoExercise>) {
   const needsBaseline = e.pass.kind === 'baseline-stored';
   return (
     <>
-      <Title>{e.title}</Title>
+      <ExerciseHeading overline={ctx.overline || undefined} title={e.title} />
       {e.body.map((p) => (
         <Body key={p}>{p}</Body>
       ))}
@@ -211,10 +241,7 @@ export function SovtView({ exercise: e, ctx, onDone }: ExerciseProps<C.SovtExerc
   };
   return (
     <>
-      <Prompt e={e} />
-      <Caption>
-        Step {step + 1} of {e.steps.length}
-      </Caption>
+      <Prompt e={e} ctx={ctx} step={`step ${step + 1} of ${e.steps.length}`} />
       <Card>
         <Heading>{s.label}</Heading>
         <Body>{s.how}</Body>
@@ -261,38 +288,37 @@ function ListenView({ exercise: e, ctx, onDone }: ExerciseProps<C.ListenExercise
     if (i + 1 >= e.trials) {
       ctx.addListenTrials(e.trials);
       const all = stair.trials;
-      onDone(e.pass.kind === 'staircase' ? evaluateStaircase(e.pass, all) : { ...completed(), why: `${all.filter((t) => t.correct).length} of ${all.length} right.` }, { trials: all });
+      onDone(
+        e.pass.kind === 'staircase' ? evaluateStaircase(e.pass, all, e.dimension) : { ...completed(), why: `You got ${all.filter((t) => t.correct).length} of ${all.length} right.` },
+        { trials: all },
+      );
       return;
     }
     setI(i + 1);
     setPlayed(false);
     setLast(null);
   };
-  const choices = e.format === 'ab' ? ['First', 'Second'] : ['1', '2', '3'];
+  const choices = e.format === 'ab' ? ['First', 'Second'] : ['First', 'Second', 'Third'];
+  const coaching = last != null ? listenCoaching(e.dimension, last, `the ${choices[trial.answer].toLowerCase()} one`) : null;
   return (
     <>
-      <Prompt e={e} />
-      <Caption>
-        {i + 1} of {e.trials}
-      </Caption>
-      <Button label={busy ? 'Playing…' : played ? 'Play again' : 'Play'} disabled={busy} onPress={() => void listen()} />
-      {played && last == null ? (
+      <Prompt e={e} ctx={ctx} step={`${i + 1} of ${e.trials}`} />
+      <View style={styles.center}>
+        <RoundButton icon="speaker" label={busy ? 'Playing' : played ? 'Play again' : 'Play'} onPress={() => !busy && void listen()} />
+        <Caption>{busy ? 'Playing…' : played ? 'Tap to hear them again' : 'Tap to listen'}</Caption>
+      </View>
+      {played ? (
         <>
           <Heading>{e.format === 'ab' ? LISTEN_QUESTION[e.dimension].ab : `Which one was different?`}</Heading>
-          <View style={styles.row}>
-            {choices.map((label, k) => (
-              <View key={label} style={styles.flex}>
-                <Button label={label} kind="secondary" onPress={() => pick(k)} />
-              </View>
-            ))}
-          </View>
+          {choices.map((label, k) => (
+            <Choice key={label} label={label} selected={last != null && k === trial.answer} onPress={() => last == null && pick(k)} />
+          ))}
         </>
       ) : null}
-      {last != null ? (
-        <Card>
-          <Body>{last ? 'Yes, that’s it.' : `Not this time: it was ${choices[trial.answer].toLowerCase()}.`}</Body>
+      {coaching ? (
+        <FeedbackSheet inline tone={last ? 'zone' : 'adjust'} title={last ? 'That’s it!' : 'Listen again'} finding={coaching.finding} tip={coaching.tip}>
           <Button label={i + 1 >= e.trials ? 'Finish' : 'Next'} onPress={next} />
-        </Card>
+        </FeedbackSheet>
       ) : null}
     </>
   );
@@ -335,8 +361,10 @@ function MatchPitchView({ exercise: e, ctx, onDone }: ExerciseProps<C.MatchPitch
     if (timer.current) clearTimeout(timer.current);
     const cap = await voice.stop();
     ctx.addVoicedSeconds(cap.seconds);
-    const ms = longestMatchMs(pitchTrack(cap.frames), HOP_S, target, tolerance, zone.comfortableP90St);
-    setItems((xs) => [...xs, { targetSt: target, holdMs: ms }]);
+    const track = pitchTrack(cap.frames);
+    const ms = longestMatchMs(track, HOP_S, target, tolerance, zone.comfortableP90St);
+    const m = median(track.filter((v): v is number => v != null));
+    setItems((xs) => [...xs, { targetSt: target, holdMs: ms, offsetCents: m == null ? null : (m - target) * 100 }]);
     setPhase('result');
   };
   const next = () => {
@@ -350,27 +378,38 @@ function MatchPitchView({ exercise: e, ctx, onDone }: ExerciseProps<C.MatchPitch
   };
   const lastItem = items[items.length - 1];
   const live = feedbackMode(ctx.mastery, i) === 'live';
+  const coaching = lastItem ? matchCoaching(lastItem.offsetCents ?? null, lastItem.holdMs, holdMs, tolerance) : null;
+  // Feedback fading (§2.5): in summary rounds the per-note result waits; the lesson result explains.
+  const showItem = live || i + 1 >= targets.length;
   return (
     <>
-      <Prompt e={e} />
-      <Caption>
-        Note {i + 1} of {targets.length} · {Math.round(stToHz(target))} Hz
-      </Caption>
-      {phase !== 'result' ? <Button label="Play the note" kind="secondary" onPress={() => void listen()} /> : null}
-      {phase === 'listen' ? <Button label={`${e.sound === 'mm' ? 'Hum' : 'Say'} it`} onPress={() => void sing()} /> : null}
-      {phase === 'sing' ? (
-        <>
-          <LivePitch voice={voice} zone={band} live={live} />
-          <Button label="Done" kind="secondary" onPress={() => void finishItem()} />
-        </>
+      <Prompt e={e} ctx={ctx} step={`note ${i + 1} of ${targets.length}`} />
+      {phase === 'sing' ? <LivePitch voice={voice} zone={band} live={live} /> : null}
+      {phase !== 'result' ? (
+        <View style={styles.controls}>
+          <RoundButton icon="speaker" label="Play the note" onPress={() => void listen()} />
+          <MicButton
+            listening={phase === 'sing'}
+            hint={`${e.sound === 'mm' ? 'Hum' : 'Say'} it · ${Math.round(stToHz(target))} Hz`}
+            onPress={() => void (phase === 'sing' ? finishItem() : sing())}
+          />
+          <View style={styles.roundSpacer} />
+        </View>
       ) : null}
-      {phase === 'result' && lastItem ? (
-        <Card>
-          <Body>
-            {lastItem.holdMs >= holdMs ? `Held for ${(lastItem.holdMs / 1000).toFixed(1)} s. ` : 'Not quite held this time. '}
-          </Body>
-          <Button label={i + 1 >= targets.length ? 'Finish' : 'Next note'} onPress={next} />
-        </Card>
+      {phase === 'result' && coaching ? (
+        showItem ? (
+          <FeedbackSheet
+            inline
+            tone={lastItem.holdMs >= holdMs ? 'zone' : 'adjust'}
+            title={lastItem.holdMs >= holdMs ? 'Matched!' : 'Here’s what to try'}
+            finding={coaching.finding}
+            tip={coaching.tip}
+          >
+            <Button label={i + 1 >= targets.length ? 'Finish' : 'Next note'} onPress={next} />
+          </FeedbackSheet>
+        ) : (
+          <Button label="Next note" onPress={next} />
+        )
       ) : null}
       {voice.error ? <ErrorText>{voice.error}</ErrorText> : null}
     </>
@@ -393,17 +432,14 @@ function GlideView({ exercise: e, ctx, onDone }: ExerciseProps<C.GlideExercise>)
   const arrow = e.direction === 'up' ? '↗' : e.direction === 'down' ? '↘' : '↗ ↘';
   return (
     <>
-      <Prompt e={e} />
+      <Prompt e={e} ctx={ctx} step={`slide ${Math.min(rep + 1, e.reps)} of ${e.reps}`} />
       <BigText>
         “{e.sound}” {arrow}
       </BigText>
-      <Caption>
-        Slide {Math.min(rep + 1, e.reps)} of {e.reps}
-        {zone ? '. The dashed line is the top of your comfortable range; stay under it.' : ''}
-      </Caption>
+      {zone ? <Caption>The dashed line is the top of your comfortable range; stay under it.</Caption> : null}
       <LivePitch voice={voice} zone={zone} live />
       {rep < e.reps ? (
-        <Button label={voice.running ? 'Stop slide' : 'Start slide'} kind={voice.running ? 'secondary' : 'primary'} onPress={() => void toggle()} />
+        <MicButton listening={voice.running} hint="Tap, then slide" onPress={() => void toggle()} />
       ) : (
         <Button label="Done" onPress={() => onDone(completed())} />
       )}
@@ -446,14 +482,11 @@ function HoldView({ exercise: e, ctx, onDone }: ExerciseProps<C.HoldExercise>) {
   };
   return (
     <>
-      <Prompt e={e} />
+      <Prompt e={e} ctx={ctx} step={i >= 0 ? `${i + 1} of ${items.length}` : undefined} />
       {i < 0 ? (
-        <Button label="Start" onPress={() => void start()} />
+        <MicButton listening={false} hint="Tap to start" onPress={() => void start()} />
       ) : (
         <>
-          <Caption>
-            {i + 1} of {items.length}
-          </Caption>
           <BigText>{items[i]}</BigText>
           {zone ? <LivePitch voice={voice} zone={zone} live={live} /> : null}
           {fz && live ? <F2Readout hz={voice.readout?.f2Visibility === 'hidden' ? null : voice.readout?.f2Hz ?? null} target={fz} /> : null}
@@ -498,7 +531,7 @@ function WhisperView({ exercise: e, ctx, onDone }: ExerciseProps<C.WhisperExerci
     ctx.addVoicedSeconds(cap.seconds);
     const f2 = whisperF2(cap.frames);
     if (f2 == null) {
-      setRetry('Too quiet to measure. Try a little closer to the phone, still whispering softly.');
+      setRetry('That whisper was too quiet to measure. Whisper a little more firmly, still without voice, with the phone a little closer.');
       return;
     }
     const outcome = e.pass.kind === 'whisper-rise' ? evaluateWhisperRise(e.pass, reference, f2) : completed(reference ? `${Math.round((f2 / reference - 1) * 100)}% from your ordinary whisper.` : 'Saved as your reference.');
@@ -508,10 +541,10 @@ function WhisperView({ exercise: e, ctx, onDone }: ExerciseProps<C.WhisperExerci
   const target = reference ? { lo: reference * 1.08, hi: reference * 1.5 } : null;
   return (
     <>
-      <Prompt e={e} />
+      <Prompt e={e} ctx={ctx} />
       <BigText>“{e.sound}” (whispered)</BigText>
       {voice.running ? <F2Readout hz={f2} target={e.condition === 'target' ? target : null} label="Size (F2)" /> : null}
-      {left != null ? <Caption>{left} s</Caption> : <Button label="Start whispering" onPress={() => void start()} />}
+      {left != null ? <BigText>{left} s</BigText> : <MicButton listening={false} hint="Tap, then whisper" onPress={() => void start()} />}
       {retry ? <ErrorText>{retry}</ErrorText> : null}
       {voice.error ? <ErrorText>{voice.error}</ErrorText> : null}
     </>
@@ -547,13 +580,10 @@ function LadderView({ exercise: e, ctx, onDone }: ExerciseProps<C.VowelLadderExe
   };
   return (
     <>
-      <Prompt e={e} />
-      <Caption>
-        Vowel {i + 1} of {e.vowels.length}
-      </Caption>
+      <Prompt e={e} ctx={ctx} step={`vowel ${i + 1} of ${e.vowels.length}`} />
       <BigText>as in “{rung.word}”</BigText>
       {voice.running ? <F2Readout hz={voice.readout?.f2Visibility === 'hidden' ? null : voice.readout?.f2Hz ?? null} target={fz} /> : null}
-      <Button label={busy ? 'Hold it…' : 'Start'} disabled={busy} onPress={() => void go()} />
+      <MicButton listening={busy} hint="Tap, then hold the vowel" disabled={busy} onPress={() => void go()} />
       {voice.error ? <ErrorText>{voice.error}</ErrorText> : null}
     </>
   );
@@ -594,14 +624,11 @@ function ReadView({ exercise: e, ctx, onDone }: ExerciseProps<C.ReadExercise>) {
   };
   return (
     <>
-      <Prompt e={e} />
+      <Prompt e={e} ctx={ctx} step={i >= 0 ? `line ${i + 1} of ${e.lines.length}` : undefined} />
       {i < 0 ? (
-        <Button label="Start" onPress={() => void start()} />
+        <MicButton listening={false} hint="Tap, then read aloud" onPress={() => void start()} />
       ) : (
         <>
-          <Caption>
-            Line {i + 1} of {e.lines.length}
-          </Caption>
           <BigText>{e.lines[i]}</BigText>
           {e.focus !== 'melody' || live ? <LivePitch voice={voice} zone={e.focus === 'melody' ? null : ctx.pitchZone} live={live} extra={ctx.baseline ? [ctx.baseline.medianSt] : []} /> : null}
           <Button label={i + 1 < e.lines.length ? 'Next line' : 'Finish'} onPress={() => (i + 1 < e.lines.length ? next() : void finish())} />
@@ -639,12 +666,16 @@ function FreeSpeechView({ exercise: e, ctx, onDone }: ExerciseProps<C.FreeSpeech
   const live = feedbackMode(ctx.mastery, 0) === 'live';
   return (
     <>
-      <Prompt e={e} />
+      <Prompt e={e} ctx={ctx} />
       <Card>
         <Body>{prompt}</Body>
       </Card>
       {left == null ? (
-        <Button label="Start talking" onPress={() => void voice.start({ formantCeilingHz: ctx.formantCeilingHz ?? undefined }).then((ok) => ok && setLeft(e.seconds))} />
+        <MicButton
+          listening={false}
+          hint="Tap, then start talking"
+          onPress={() => void voice.start({ formantCeilingHz: ctx.formantCeilingHz ?? undefined }).then((ok) => ok && setLeft(e.seconds))}
+        />
       ) : (
         <>
           <BigText>{left} s</BigText>
@@ -691,14 +722,11 @@ function SelfRateView({ exercise: e, ctx, onDone }: ExerciseProps<C.SelfRateExer
   };
   return (
     <>
-      <Prompt e={e} />
-      <Caption>
-        {i + 1} of {e.items.length}
-      </Caption>
+      <Prompt e={e} ctx={ctx} step={`${i + 1} of ${e.items.length}`} />
       <BigText>{e.items[i]}</BigText>
       <LivePitch voice={voice} zone={ctx.pitchZone} live={feedbackMode(ctx.mastery, i) === 'live'} />
       {!captured.includes(i) ? (
-        <Button label={voice.running ? 'Done' : 'Start'} kind={voice.running ? 'secondary' : 'primary'} onPress={() => void toggle()} />
+        <MicButton listening={voice.running} hint="Tap, then say it" onPress={() => void toggle()} />
       ) : (
         <>
           <Caption>{e.question} (0 = not at all, 10 = exactly)</Caption>
@@ -713,18 +741,14 @@ function SelfRateView({ exercise: e, ctx, onDone }: ExerciseProps<C.SelfRateExer
 
 // ——— Missions (Unit 10) ———
 
-function MissionView({ exercise: e, onDone }: ExerciseProps<C.MissionExercise>) {
+function MissionView({ exercise: e, ctx, onDone }: ExerciseProps<C.MissionExercise>) {
   const [pick, setPick] = useState<number | null>(null);
   const [note, setNote] = useState('');
   return (
     <>
-      <Prompt e={e} />
+      <Prompt e={e} ctx={ctx} />
       {e.ideas.map((idea, k) => (
-        <Pressable key={idea} onPress={() => setPick(k)} accessibilityRole="radio" accessibilityState={{ selected: pick === k }}>
-          <Card>
-            <Body>{(pick === k ? '● ' : '○ ') + idea}</Body>
-          </Card>
-        </Pressable>
+        <Choice key={idea} label={idea} selected={pick === k} onPress={() => setPick(k)} />
       ))}
       <Field placeholder="How did it go? (optional, only on this phone)" value={note} onChangeText={setNote} multiline />
       <Button label="I did it" disabled={pick == null} onPress={() => onDone({ passed: true, value: null, performance: 1, why: 'Mission done. However it went, you did it.' }, { idea: e.ideas[pick!], note })} />
@@ -743,7 +767,7 @@ function JournalView({ exercise: e, ctx, onDone }: ExerciseProps<C.JournalExerci
   };
   return (
     <>
-      <Prompt e={e} />
+      <Prompt e={e} ctx={ctx} />
       {e.questions.map((q, k) => (
         <View key={q}>
           <Heading>{q}</Heading>
@@ -763,5 +787,9 @@ const styles = StyleSheet.create({
   pills: { flexDirection: 'row', flexWrap: 'wrap', gap: space[1], marginBottom: space[3] },
   pill: { minWidth: 40, minHeight: 44, borderRadius: radius.sm, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
   readout: { borderRadius: radius.lg, borderWidth: 2, padding: space[3], marginBottom: space[3] },
+  cue: { marginTop: -space[2], marginBottom: space[4], gap: 2 },
+  center: { alignItems: 'center', gap: space[2], marginVertical: space[4] },
+  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space[6] },
+  roundSpacer: { width: 56 },
   journal: { minHeight: 96, textAlignVertical: 'top' },
 });

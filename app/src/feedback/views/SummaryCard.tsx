@@ -5,7 +5,7 @@ import type { Baseline, UtteranceSummary } from '../types.ts';
 import type { PitchZone, Range } from '../zones.ts';
 import { summaryLines } from './summaryText.ts';
 
-/** One utterance's summary: where it landed and which way it moved (§2.5). */
+/** One utterance's summary: where it landed, which way it moved (§2.5), and what to try (D26). */
 export function SummaryCard({
   utterance,
   baseline,
@@ -27,6 +27,12 @@ export function SummaryCard({
         <View key={l.label} style={styles.row}>
           <Text style={[styles.label, { color: c.inkMuted }]}>{l.label}</Text>
           <Text style={[styles.text, { color: colour[l.tone] }]}>{l.text}</Text>
+          {l.tip ? (
+            <View style={[styles.tip, { backgroundColor: c.brandTint }]}>
+              <Text style={[styles.tipLabel, { color: c.brand }]}>TRY THIS</Text>
+              <Text style={[styles.text, { color: c.ink }]}>{l.tip}</Text>
+            </View>
+          ) : null}
         </View>
       ))}
     </View>
@@ -39,4 +45,6 @@ const styles = StyleSheet.create({
   row: { marginBottom: space[2] },
   label: { ...type.label },
   text: { ...type.body },
+  tip: { borderRadius: radius.md, padding: space[3], marginTop: space[2], gap: 2 },
+  tipLabel: { ...type.label, letterSpacing: 1.1 },
 });
